@@ -1,0 +1,6 @@
+{
+  "name": "RAJBUILD OS — Construction Management Platform",
+  "description": "Multi-tenant Indian real estate construction management SaaS platform by RAJ ENTERPRISES with project-scoped RBAC, deterministic INR/GST/TDS financial controls, human approval workflows, and immutable audit trails.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
