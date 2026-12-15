@@ -1,30 +1,27 @@
 import React, { useState } from 'react';
-import { Building2, KeyRound, ShieldCheck, Users } from 'lucide-react';
+import { Building2, Database, KeyRound, ShieldCheck, Users } from 'lucide-react';
 import { ROLE_LABELS } from '../domain/rbac.ts';
 import type { SandboxPersonaPreview } from '../domain/types.ts';
 import type { AuthResponse, BootstrapStatusResponse } from '../lib/api.ts';
 import { api } from '../lib/api.ts';
+import { signInWithGoogle } from '../lib/firebase.ts';
 
 interface AuthScreenProps {
   bootstrap: BootstrapStatusResponse;
   onAuthenticated: (auth: AuthResponse) => void;
+  onGoogleSignedIn: () => Promise<void>;
   onBootstrapChanged: () => void;
 }
 
-type AuthTab = 'SIGN_IN' | 'CLAIM_ADMIN' | 'SANDBOX_ROLES';
+type AuthTab = 'CLOUD_GOOGLE' | 'SIGN_IN' | 'CLAIM_ADMIN' | 'SANDBOX_ROLES';
 
 export function AuthScreen({
   bootstrap,
   onAuthenticated,
+  onGoogleSignedIn,
   onBootstrapChanged,
 }: AuthScreenProps) {
-  const defaultTab: AuthTab = bootstrap.sandboxAvailable
-    ? 'SANDBOX_ROLES'
-    : !bootstrap.adminClaimed
-      ? 'CLAIM_ADMIN'
-      : 'SIGN_IN';
-
-  const [activeTab, setActiveTab] = useState<AuthTab>(defaultTab);
+  const [activeTab, setActiveTab] = useState<AuthTab>('CLOUD_GOOGLE');
   const [email, setEmail] = useState('rajesh.sharma@rajenterprises.in');
   const [password, setPassword] = useState('');
   const [claimPassword, setClaimPassword] = useState('');
@@ -81,6 +78,24 @@ export function AuthScreen({
       onAuthenticated(auth);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to start sandbox session.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      await signInWithGoogle();
+      await onGoogleSignedIn();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Google Sign-In failed.';
+      if (message.includes('auth/popup-closed-by-user')) {
+        setError('Sign-in popup was closed before completing authentication.');
+      } else {
+        setError(message);
+      }
     } finally {
       setBusy(false);
     }
@@ -147,8 +162,12 @@ export function AuthScreen({
 
         <div className="mt-8 pt-5 border-t border-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
           <span>
-            Environment:{' '}
-            {bootstrap.storageMode === 'POSTGRESQL' ? 'Live PostgreSQL' : 'Local Sandbox Mode'}
+            Storage:{' '}
+            {bootstrap.storageMode === 'FIRESTORE'
+              ? 'Persistent Cloud Database'
+              : bootstrap.storageMode === 'POSTGRESQL'
+                ? 'Live PostgreSQL'
+                : 'Local Sandbox Mode'}
           </span>
           <span aria-hidden="true">·</span>
           <span>Currency: INR (₹)</span>
@@ -174,6 +193,22 @@ export function AuthScreen({
             aria-label="Authentication methods"
             className="mt-6 flex items-center gap-1 p-1 bg-slate-100 rounded-md overflow-x-auto"
           >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'CLOUD_GOOGLE'}
+              onClick={() => {
+                setActiveTab('CLOUD_GOOGLE');
+                setError(null);
+              }}
+              className={`flex-1 px-3 py-2 text-xs font-medium rounded whitespace-nowrap transition-colors ${
+                activeTab === 'CLOUD_GOOGLE'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Cloud Workspace
+            </button>
             {bootstrap.sandboxAvailable && (
               <button
                 type="button"
@@ -189,7 +224,7 @@ export function AuthScreen({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Sandbox Role Preview
+                Sandbox Preview
               </button>
             )}
             <button
@@ -206,7 +241,7 @@ export function AuthScreen({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Employee Sign-In
+              Local Login
             </button>
             {!bootstrap.adminClaimed && (
               <button
@@ -223,7 +258,7 @@ export function AuthScreen({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                First-Run Admin Setup
+                Admin Setup
               </button>
             )}
           </div>
@@ -234,6 +269,39 @@ export function AuthScreen({
               className="mt-5 p-3 text-sm text-red-800 bg-red-50 border border-red-200 rounded-md"
             >
               {error}
+            </div>
+          )}
+
+          {/* Tab 0: Persistent Cloud Workspace via Google Sign-In */}
+          {activeTab === 'CLOUD_GOOGLE' && (
+            <div className="mt-6 space-y-5">
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-md space-y-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <Database className="w-4 h-4 text-amber-700" aria-hidden="true" />
+                  <span>Persistent Multi-Tenant Cloud Workspace</span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Sign in with your verified Google account to persist projects, BOQ cost heads,
+                  GSTIN-verified suppliers, vendor ratings, statutory compliance trackers, RA bills,
+                  site DPRs, and immutable audit logs across sessions and devices.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleGoogleSignIn}
+                className="w-full px-4 py-3 text-sm font-medium text-white bg-[#0F172A] hover:bg-slate-800 disabled:opacity-50 rounded-md flex items-center justify-center gap-2.5 transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4 text-amber-400" aria-hidden="true" />
+                <span>{busy ? 'Connecting to Cloud Workspace...' : 'Sign in with Google'}</span>
+              </button>
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Your tenant workspace is isolated under hardened Firestore security rules enforcing
+                verified identity, project-scoped RBAC, maker-checker approvals, and append-only
+                audit trails.
+              </p>
             </div>
           )}
 

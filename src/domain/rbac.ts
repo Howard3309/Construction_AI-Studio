@@ -11,6 +11,9 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 export type PermissionAction =
   | 'MANAGE_COMPANY_PROJECTS'
   | 'MANAGE_EMPLOYEES'
+  | 'MANAGE_VENDORS'
+  | 'LOOKUP_GST_PORTAL'
+  | 'RATE_VENDORS'
   | 'VIEW_PROJECT'
   | 'SUBMIT_PAYMENT_REQUEST'
   | 'APPROVE_PAYMENT_REQUEST'
@@ -91,6 +94,48 @@ export function authorizeAction(params: {
       if (user.role === 'COMPANY_ADMIN') return { allowed: true };
       return { allowed: false, reason: 'Only Company Admins can manage projects and employees.' };
 
+    case 'MANAGE_VENDORS':
+      if (
+        user.role === 'COMPANY_ADMIN' ||
+        user.role === 'FINANCE_CONTROLLER' ||
+        user.role === 'PROJECT_MANAGER'
+      ) {
+        return { allowed: true };
+      }
+      return {
+        allowed: false,
+        reason:
+          'Only Company Admins, Finance Controllers, or Project Managers can onboard vendors or update statutory compliance trackers.',
+      };
+
+    case 'LOOKUP_GST_PORTAL':
+      if (
+        user.role === 'COMPANY_ADMIN' ||
+        user.role === 'FINANCE_CONTROLLER' ||
+        user.role === 'PROJECT_MANAGER'
+      ) {
+        return { allowed: true };
+      }
+      return {
+        allowed: false,
+        reason:
+          'Live GST portal, GSTR filing, and HSN lookups require Company Admin, Finance Controller, or Project Manager role.',
+      };
+
+    case 'RATE_VENDORS':
+      if (
+        user.role === 'COMPANY_ADMIN' ||
+        user.role === 'FINANCE_CONTROLLER' ||
+        user.role === 'PROJECT_MANAGER' ||
+        user.role === 'SITE_ENGINEER'
+      ) {
+        return { allowed: true };
+      }
+      return {
+        allowed: false,
+        reason: 'External Auditors have read-only access and cannot submit vendor evaluations.',
+      };
+
     case 'VIEW_PROJECT':
       return { allowed: true };
 
@@ -124,13 +169,20 @@ export function authorizeAction(params: {
       return { allowed: true };
 
     case 'MARK_PAYMENT_PAID':
-      if (user.role === 'COMPANY_ADMIN' || user.role === 'FINANCE_CONTROLLER') {
-        return { allowed: true };
+      if (user.role !== 'COMPANY_ADMIN' && user.role !== 'FINANCE_CONTROLLER') {
+        return {
+          allowed: false,
+          reason: 'Only Finance Controllers or Company Admins can record payment disbursement UTRs.',
+        };
       }
-      return {
-        allowed: false,
-        reason: 'Only Finance Controllers or Company Admins can record payment disbursement UTRs.',
-      };
+      if (submittedByUserId && submittedByUserId === user.id) {
+        return {
+          allowed: false,
+          reason:
+            'Maker-checker control: the employee who submitted a payment request cannot record its bank disbursement.',
+        };
+      }
+      return { allowed: true };
 
     case 'PROPOSE_BUDGET_REVISION':
       if (

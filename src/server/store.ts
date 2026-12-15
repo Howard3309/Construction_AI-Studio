@@ -1,15 +1,27 @@
 import crypto from 'node:crypto';
 import {
   calculateConstructionBillTax,
+  MAX_SAFE_BUDGET_PAISE,
   rupeesToPaise,
 } from '../domain/finance.ts';
-import { canAccessProject } from '../domain/rbac.ts';
+import { canAccessProject, hasCompanyWideProjectScope } from '../domain/rbac.ts';
+import {
+  calculateEvaluationComposite,
+  computeGstinCheckDigit,
+  isValidIsoDate,
+  verifyIndianGstin,
+} from '../domain/vendors.ts';
 import type {
   AuditAction,
   AuditLog,
   BoqCostHead,
   BudgetRevision,
   Company,
+  ComplianceCategory,
+  ComplianceItemStatus,
+  ContractorType,
+  GstinVerificationResult,
+  GstnLiveLookupResult,
   GstRatePercent,
   PaymentRequest,
   Project,
@@ -20,9 +32,13 @@ import type {
   TdsSection,
   UserRole,
   Vendor,
+  VendorComplianceItem,
+  VendorEvaluation,
+  VendorRoleType,
   WorkspacePayload,
 } from '../domain/types.ts';
-import { hashPassword, verifyPassword } from './auth.ts';
+import { burnLoginWorkFactor, hashPassword, verifyPassword } from './auth.ts';
+import { getGstnGatewayStatus } from './gstnClient.ts';
 
 interface StoredUser extends SafeUser {
   passwordHash: string | null; // Null until claimed via first-run setup or set by Company Admin
@@ -34,6 +50,8 @@ class RajbuildStore {
   private users: StoredUser[] = [];
   private projects: Project[] = [];
   private vendors: Vendor[] = [];
+  private vendorEvaluations: VendorEvaluation[] = [];
+  private vendorComplianceItems: VendorComplianceItem[] = [];
   private costHeads: BoqCostHead[] = [];
   private paymentRequests: PaymentRequest[] = [];
   private budgetRevisions: BudgetRevision[] = [];
@@ -233,73 +251,384 @@ class RajbuildStore {
         passwordHash: null,
         dataOrigin: 'DEMO',
       },
+      {
+        id: 'usr-dec-pm',
+        companyId: 'comp-deccan',
+        fullName: 'Ananya Rao',
+        email: 'ananya.rao@deccaninfra.in',
+        designation: 'Project Manager — Villas',
+        role: 'PROJECT_MANAGER',
+        assignedProjectIds: ['proj-deccan-villas'],
+        active: true,
+        passwordHash: null,
+        dataOrigin: 'DEMO',
+      },
     ];
 
-    // Vendors (Intra-state & Inter-state)
+    const mkGstin = (prefix14: string) => `${prefix14}${computeGstinCheckDigit(prefix14)}`;
+
+    // Vendors (Intra-state & Inter-state — mathematically valid Mod-36 GSTINs)
     this.vendors = [
       {
         id: 'vnd-sahyadri-rcc',
         companyId: 'comp-raj',
         name: 'Sahyadri Civil & RCC Contractors Pvt. Ltd.',
+        vendorRole: 'CONTRACTOR',
         tradeCategory: 'RCC Superstructure & Shuttering',
-        gstin: '27AADCS3910B1Z8',
+        gstin: mkGstin('27AADCS3910B1Z'),
         pan: 'AADCS3910B',
         stateCode: '27',
         stateName: 'Maharashtra',
         contractorType: 'COMPANY_FIRM',
         defaultTdsSection: '194C_COMPANY',
+        contactPerson: 'Rajeshwar Patil',
+        contactPhone: '+91 98204 51190',
+        contactEmail: 'billing@sahyadricivil.in',
+        msmeRegistered: false,
+        empanelmentStatus: 'ACTIVE',
+        gstinVerificationStatus: 'VERIFIED_CHECKSUM',
+        gstinEntityType: 'Company (Pvt. Ltd. / Public Ltd.)',
+        gstinVerifiedAtIso: '2026-12-01T06:00:00.000Z',
+        gstinVerifiedByName: 'Meera Kulkarni',
         dataOrigin: 'DEMO',
       },
       {
         id: 'vnd-bharat-steel',
         companyId: 'comp-raj',
         name: 'Kutch TMT & Structural Steel Mills Ltd.',
+        vendorRole: 'MATERIAL_SUPPLIER',
         tradeCategory: 'Fe-550D TMT Reinforcement Steel',
-        gstin: '24AABCK9014H1Z1', // Gujarat (24) -> Inter-state IGST for Maharashtra (27)
+        gstin: mkGstin('24AABCK9014H1Z'), // Gujarat (24) -> Inter-state IGST for Maharashtra (27)
         pan: 'AABCK9014H',
         stateCode: '24',
         stateName: 'Gujarat',
         contractorType: 'COMPANY_FIRM',
         defaultTdsSection: 'NONE',
+        contactPerson: 'Harshad Patel',
+        contactPhone: '+91 98250 77214',
+        contactEmail: 'dispatch@kutchtmt.in',
+        msmeRegistered: false,
+        empanelmentStatus: 'ACTIVE',
+        gstinVerificationStatus: 'VERIFIED_CHECKSUM',
+        gstinEntityType: 'Company (Pvt. Ltd. / Public Ltd.)',
+        gstinVerifiedAtIso: '2026-12-02T07:30:00.000Z',
+        gstinVerifiedByName: 'Meera Kulkarni',
         dataOrigin: 'DEMO',
       },
       {
         id: 'vnd-axis-arch',
         companyId: 'comp-raj',
         name: 'Studio Vastu & Structural Consultants LLP',
+        vendorRole: 'CONSULTANT',
         tradeCategory: 'Architectural & Structural Engineering',
-        gstin: '27AAAFS7120E1Z3',
+        gstin: mkGstin('27AAAFS7120E1Z'),
         pan: 'AAAFS7120E',
         stateCode: '27',
         stateName: 'Maharashtra',
         contractorType: 'PROFESSIONAL',
         defaultTdsSection: '194J_PROFESSIONAL',
+        contactPerson: 'Ar. Devika Deshpande',
+        contactPhone: '+91 98211 30482',
+        contactEmail: 'accounts@studiovastu.in',
+        msmeRegistered: true,
+        empanelmentStatus: 'ACTIVE',
+        gstinVerificationStatus: 'VERIFIED_CHECKSUM',
+        gstinEntityType: 'Partnership Firm / LLP',
+        gstinVerifiedAtIso: '2026-12-03T08:15:00.000Z',
+        gstinVerifiedByName: 'Rajesh Sharma',
         dataOrigin: 'DEMO',
       },
       {
         id: 'vnd-konkan-mep',
         companyId: 'comp-raj',
         name: 'Konkan MEP & Fire Safety Works',
+        vendorRole: 'CONTRACTOR',
         tradeCategory: 'Electrical, Plumbing & Fire Fighting',
-        gstin: '27ABKPK5582R1Z9',
+        gstin: mkGstin('27ABKPK5582R1Z'),
         pan: 'ABKPK5582R',
         stateCode: '27',
         stateName: 'Maharashtra',
         contractorType: 'INDIVIDUAL_HUF',
         defaultTdsSection: '194C_INDIVIDUAL',
+        contactPerson: 'Pradeep Sawant',
+        contactPhone: '+91 97690 88421',
+        contactEmail: 'projects@konkanmep.in',
+        msmeRegistered: true,
+        empanelmentStatus: 'ACTIVE',
+        gstinVerificationStatus: 'PENDING_CHECK',
         dataOrigin: 'DEMO',
       },
       {
         id: 'vnd-cauvery-build',
         companyId: 'comp-deccan',
         name: 'Cauvery Civil Works & Infra Pvt. Ltd.',
+        vendorRole: 'CONTRACTOR',
         tradeCategory: 'Villa Masonry & Civil Package',
-        gstin: '29AABCC6140D1Z4',
+        gstin: mkGstin('29AABCC6140D1Z'),
         pan: 'AABCC6140D',
         stateCode: '29',
         stateName: 'Karnataka',
         contractorType: 'COMPANY_FIRM',
         defaultTdsSection: '194C_COMPANY',
+        contactPerson: 'Naveen Gowda',
+        contactPhone: '+91 98450 61209',
+        contactEmail: 'contracts@cauveryinfra.in',
+        msmeRegistered: false,
+        empanelmentStatus: 'ACTIVE',
+        gstinVerificationStatus: 'VERIFIED_CHECKSUM',
+        gstinEntityType: 'Company (Pvt. Ltd. / Public Ltd.)',
+        gstinVerifiedAtIso: '2026-12-05T06:45:00.000Z',
+        gstinVerifiedByName: 'Suresh Reddy',
+        dataOrigin: 'DEMO',
+      },
+    ];
+
+    // Seeded Demo Vendor Performance Evaluations
+    this.vendorEvaluations = [
+      {
+        id: 'vev-101',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-sahyadri-rcc',
+        projectId: 'proj-raj-tower',
+        qualityScore: 5,
+        timelinessScore: 4,
+        safetyScore: 5,
+        documentationScore: 4,
+        compositeScore: calculateEvaluationComposite({
+          qualityScore: 5,
+          timelinessScore: 4,
+          safetyScore: 5,
+          documentationScore: 4,
+        }),
+        remarks: 'Consistent M40 cube test strength on Tower A slabs 10–13; zero EHS violations.',
+        evaluatedByUserId: 'usr-raj-pm',
+        evaluatedByName: 'Vikram Deshmukh',
+        evaluatedAtIso: '2026-12-08T10:30:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'vev-102',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-sahyadri-rcc',
+        projectId: 'proj-raj-park',
+        qualityScore: 4,
+        timelinessScore: 4,
+        safetyScore: 4,
+        documentationScore: 5,
+        compositeScore: calculateEvaluationComposite({
+          qualityScore: 4,
+          timelinessScore: 4,
+          safetyScore: 4,
+          documentationScore: 5,
+        }),
+        remarks: 'Accurate measurement sheets and timely e-invoice upload.',
+        evaluatedByUserId: 'usr-raj-fin',
+        evaluatedByName: 'Meera Kulkarni',
+        evaluatedAtIso: '2026-12-12T08:15:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'vev-103',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-bharat-steel',
+        projectId: 'proj-raj-tower',
+        qualityScore: 5,
+        timelinessScore: 4,
+        safetyScore: 4,
+        documentationScore: 5,
+        compositeScore: calculateEvaluationComposite({
+          qualityScore: 5,
+          timelinessScore: 4,
+          safetyScore: 4,
+          documentationScore: 5,
+        }),
+        remarks: 'Lot #19 Fe-550D TMT delivered with Mill Test Certificates and weighbridge slips.',
+        evaluatedByUserId: 'usr-raj-se',
+        evaluatedByName: 'Arjun Nair',
+        evaluatedAtIso: '2026-12-13T09:00:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'vev-104',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-axis-arch',
+        projectId: 'proj-raj-tower',
+        qualityScore: 5,
+        timelinessScore: 5,
+        safetyScore: 5,
+        documentationScore: 4,
+        compositeScore: calculateEvaluationComposite({
+          qualityScore: 5,
+          timelinessScore: 5,
+          safetyScore: 5,
+          documentationScore: 4,
+        }),
+        remarks: 'GFC structural drawings released ahead of Tower A slab 15 schedule.',
+        evaluatedByUserId: 'usr-raj-pm',
+        evaluatedByName: 'Vikram Deshmukh',
+        evaluatedAtIso: '2026-12-10T11:20:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'vev-105',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-konkan-mep',
+        projectId: 'proj-raj-tower',
+        qualityScore: 4,
+        timelinessScore: 3,
+        safetyScore: 3,
+        documentationScore: 3,
+        compositeScore: calculateEvaluationComposite({
+          qualityScore: 4,
+          timelinessScore: 3,
+          safetyScore: 3,
+          documentationScore: 3,
+        }),
+        remarks: 'Fire riser pressure testing delayed by 4 days; EPF challan submission pending.',
+        evaluatedByUserId: 'usr-raj-pm',
+        evaluatedByName: 'Vikram Deshmukh',
+        evaluatedAtIso: '2026-12-11T12:10:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'vev-201',
+        companyId: 'comp-deccan',
+        vendorId: 'vnd-cauvery-build',
+        projectId: 'proj-deccan-villas',
+        qualityScore: 4,
+        timelinessScore: 5,
+        safetyScore: 4,
+        documentationScore: 5,
+        compositeScore: calculateEvaluationComposite({
+          qualityScore: 4,
+          timelinessScore: 5,
+          safetyScore: 4,
+          documentationScore: 5,
+        }),
+        remarks: 'Cluster A–C villa masonry ahead of schedule with clean GST compliance.',
+        evaluatedByUserId: 'usr-dec-admin',
+        evaluatedByName: 'Suresh Reddy',
+        evaluatedAtIso: '2026-12-09T11:00:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+    ];
+
+    // Seeded Demo Statutory & Contractual Compliance Due Dates (IST calendar dates)
+    this.vendorComplianceItems = [
+      {
+        id: 'cmp-101',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-sahyadri-rcc',
+        category: 'GSTR_1_FILING',
+        title: 'GSTR-1 Nov 2026 ITC Reconciliation',
+        dueDate: '2026-12-11', // Overdue as of Dec 15, 2026
+        status: 'PENDING',
+        notes: 'Confirm RA-THN-2026-014 invoice reflection in GSTR-2B before next release.',
+        updatedAtIso: '2026-12-01T08:00:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'cmp-102',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-sahyadri-rcc',
+        category: 'EPF_ESIC_CHALLAN',
+        title: 'EPF & ESIC Labour Wage Challan (Nov 2026)',
+        dueDate: '2026-12-20', // Due soon (within 15d)
+        status: 'PENDING',
+        notes: 'ECR receipt required for 140 deployed RCC crew at Thane site.',
+        updatedAtIso: '2026-12-05T09:00:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'cmp-103',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-sahyadri-rcc',
+        category: 'CAR_WC_INSURANCE',
+        title: 'Workmen Compensation Policy (FY 26–27)',
+        dueDate: '2027-03-31',
+        status: 'COMPLIANT',
+        referenceNumber: 'ICICI-WC-2026-88412',
+        notes: 'Covers up to 250 site workers under Thane & Pune sites.',
+        verifiedByName: 'Meera Kulkarni',
+        verifiedAtIso: '2026-11-28T06:30:00.000Z',
+        updatedAtIso: '2026-11-28T06:30:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'cmp-104',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-konkan-mep',
+        category: 'EPF_ESIC_CHALLAN',
+        title: 'EPF & ESIC Monthly Return (Nov 2026)',
+        dueDate: '2026-12-10', // Overdue
+        status: 'PENDING',
+        notes: 'Hold RA bill release until paid challan TRRN is submitted.',
+        updatedAtIso: '2026-12-02T10:00:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'cmp-105',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-konkan-mep',
+        category: 'BOCW_LABOUR_LICENSE',
+        title: 'Maharashtra CLRA / BOCW Labour License Renewal',
+        dueDate: '2026-12-28', // Due soon
+        status: 'PENDING',
+        notes: 'Site labour strength crossing 35 technicians during MEP peak.',
+        updatedAtIso: '2026-12-04T09:30:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'cmp-106',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-bharat-steel',
+        category: 'SAFETY_TEST_CERT',
+        title: 'NABL Chemical & Tensile Test Certificate (Batch Q4)',
+        dueDate: '2027-01-25', // Upcoming
+        status: 'PENDING',
+        notes: 'Required for next 200 MT Fe-550D dispatch lot.',
+        updatedAtIso: '2026-12-10T07:00:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'cmp-107',
+        companyId: 'comp-raj',
+        vendorId: 'vnd-axis-arch',
+        category: 'MSME_UDYAM',
+        title: 'MSME Udyam Declaration (Income Tax Sec 43B(h))',
+        dueDate: '2027-03-31',
+        status: 'COMPLIANT',
+        referenceNumber: 'UDYAM-MH-19-0248811',
+        notes: 'Small enterprise — 45-day payment cycle tracked by Finance.',
+        verifiedByName: 'Meera Kulkarni',
+        verifiedAtIso: '2026-12-03T10:00:00.000Z',
+        updatedAtIso: '2026-12-03T10:00:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'cmp-201',
+        companyId: 'comp-deccan',
+        vendorId: 'vnd-cauvery-build',
+        category: 'BOCW_LABOUR_LICENSE',
+        title: 'Karnataka BOCW Site Contractor License',
+        dueDate: '2026-12-24', // Due soon
+        status: 'PENDING',
+        notes: 'Renewal docket submitted to Bengaluru Labour Commissioner.',
+        updatedAtIso: '2026-12-06T08:00:00.000Z',
+        dataOrigin: 'DEMO',
+      },
+      {
+        id: 'cmp-202',
+        companyId: 'comp-deccan',
+        vendorId: 'vnd-cauvery-build',
+        category: 'GSTR_1_FILING',
+        title: 'GSTR-1 Nov 2026 Invoice Matching',
+        dueDate: '2026-12-11',
+        status: 'COMPLIANT',
+        referenceNumber: 'ARN-AA291226009481K',
+        verifiedByName: 'Suresh Reddy',
+        verifiedAtIso: '2026-12-10T09:15:00.000Z',
+        updatedAtIso: '2026-12-10T09:15:00.000Z',
         dataOrigin: 'DEMO',
       },
     ];
@@ -514,9 +843,13 @@ class RajbuildStore {
         workDescription: 'Cluster B Villas (14 Units) — Roof Slab & Internal AAC Block Masonry',
         ...deccanBillTax,
         status: 'PAID',
-        submittedByUserId: 'usr-dec-admin',
-        submittedByName: 'Suresh Reddy',
+        submittedByUserId: 'usr-dec-pm',
+        submittedByName: 'Ananya Rao',
         submittedAtIso: '2026-12-08T06:00:00.000Z',
+        reviewedByUserId: 'usr-dec-admin',
+        reviewedByName: 'Suresh Reddy',
+        reviewedAtIso: '2026-12-08T11:30:00.000Z',
+        reviewNotes: 'Roof slab cube test reports and AAC masonry measurement book verified.',
         paidByUserId: 'usr-dec-admin',
         paidByName: 'Suresh Reddy',
         paidAtIso: '2026-12-09T09:00:00.000Z',
@@ -741,7 +1074,7 @@ class RajbuildStore {
     return user ? this.toSafeUser(user) : null;
   }
 
-  public claimPrimaryAdminPassword(password: string): SafeUser {
+  public async claimPrimaryAdminPassword(password: string): Promise<SafeUser> {
     if (this.isPrimaryAdminClaimed()) {
       throw new Error('Company Admin account has already been configured.');
     }
@@ -749,8 +1082,14 @@ class RajbuildStore {
     if (!admin) {
       throw new Error('Primary admin account not found.');
     }
-    admin.passwordHash = hashPassword(password);
+    // Claim synchronously before awaiting scrypt to prevent concurrent bootstrap race
     this.primaryAdminClaimed = true;
+    try {
+      admin.passwordHash = await hashPassword(password);
+    } catch (err) {
+      this.primaryAdminClaimed = false;
+      throw err;
+    }
     const safeAdmin = this.toSafeUser(admin);
     this.appendAuditLog({
       companyId: admin.companyId,
@@ -763,12 +1102,15 @@ class RajbuildStore {
     return safeAdmin;
   }
 
-  public authenticateWithPassword(email: string, password: string): SafeUser | null {
+  public async authenticateWithPassword(email: string, password: string): Promise<SafeUser | null> {
     const normalizedEmail = email.trim().toLowerCase();
     const user = this.users.find(
       (u) => u.email.toLowerCase() === normalizedEmail && u.active,
     );
-    if (!user) return null;
+    if (!user) {
+      await burnLoginWorkFactor(password);
+      return null;
+    }
 
     // Configured env passcode always overrides claimed fallback hash for primary admin
     const envPasscode = process.env.ADMIN_BOOTSTRAP_PASSCODE?.trim();
@@ -781,11 +1123,16 @@ class RajbuildStore {
       ) {
         return this.toSafeUser(user);
       }
+      await burnLoginWorkFactor(password);
       return null;
     }
 
-    if (!user.passwordHash) return null;
-    if (!verifyPassword(password, user.passwordHash)) return null;
+    if (!user.passwordHash) {
+      await burnLoginWorkFactor(password);
+      return null;
+    }
+    const verified = await verifyPassword(password, user.passwordHash);
+    if (!verified) return null;
     return this.toSafeUser(user);
   }
 
@@ -827,7 +1174,19 @@ class RajbuildStore {
     );
     const visibleProjectIds = new Set(visibleProjects.map((p) => p.id));
 
+    const isCompanyWide = hasCompanyWideProjectScope(user.role);
+
     const vendors = this.vendors.filter((v) => v.companyId === user.companyId);
+    const vendorEvaluations = this.vendorEvaluations
+      .filter(
+        (ev) =>
+          ev.companyId === user.companyId &&
+          (isCompanyWide || Boolean(ev.projectId && visibleProjectIds.has(ev.projectId))),
+      )
+      .sort((a, b) => b.evaluatedAtIso.localeCompare(a.evaluatedAtIso));
+    const vendorComplianceItems = this.vendorComplianceItems
+      .filter((item) => item.companyId === user.companyId)
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
     const costHeads = this.costHeads.filter(
       (ch) => ch.companyId === user.companyId && visibleProjectIds.has(ch.projectId),
     );
@@ -843,19 +1202,18 @@ class RajbuildStore {
       .filter((d) => d.companyId === user.companyId && visibleProjectIds.has(d.projectId))
       .sort((a, b) => b.loggedAtIso.localeCompare(a.loggedAtIso));
 
-    const employees =
-      user.role === 'COMPANY_ADMIN' || user.role === 'FINANCE_CONTROLLER' || user.role === 'AUDITOR'
-        ? this.users
-            .filter((u) => u.companyId === user.companyId)
-            .map((u) => this.toSafeUser(u))
-        : this.users
-            .filter(
-              (u) =>
-                u.companyId === user.companyId &&
-                (u.id === user.id ||
-                  u.assignedProjectIds.some((pid) => visibleProjectIds.has(pid))),
-            )
-            .map((u) => this.toSafeUser(u));
+    const employees = isCompanyWide
+      ? this.users
+          .filter((u) => u.companyId === user.companyId)
+          .map((u) => this.toSafeUser(u))
+      : this.users
+          .filter(
+            (u) =>
+              u.companyId === user.companyId &&
+              (u.id === user.id ||
+                u.assignedProjectIds.some((pid) => visibleProjectIds.has(pid))),
+          )
+          .map((u) => this.toSafeUser(u));
 
     const auditLogs =
       user.role === 'SITE_ENGINEER'
@@ -864,16 +1222,21 @@ class RajbuildStore {
             .filter(
               (log) =>
                 log.companyId === user.companyId &&
-                (!log.projectId || visibleProjectIds.has(log.projectId)),
+                (isCompanyWide
+                  ? !log.projectId || visibleProjectIds.has(log.projectId)
+                  : Boolean(log.projectId && visibleProjectIds.has(log.projectId))),
             )
             .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
 
     return {
       storageMode: this.storageMode,
+      gstnGateway: getGstnGatewayStatus(),
       company,
       currentUser: user,
       projects: visibleProjects,
       vendors,
+      vendorEvaluations,
+      vendorComplianceItems,
       costHeads,
       paymentRequests,
       budgetRevisions,
@@ -898,11 +1261,33 @@ class RajbuildStore {
       targetCompletionDate: string;
     },
   ): Project {
+    const normalizedCode = input.code.trim().toUpperCase();
+    if (
+      this.projects.some(
+        (p) => p.companyId === actor.companyId && p.code.toUpperCase() === normalizedCode,
+      )
+    ) {
+      throw new Error(`Project code ${normalizedCode} already exists in your company.`);
+    }
+    if (
+      !Number.isSafeInteger(input.originalBudgetPaise) ||
+      input.originalBudgetPaise <= 0 ||
+      input.originalBudgetPaise > MAX_SAFE_BUDGET_PAISE
+    ) {
+      throw new Error('Project budget must be a positive integer within safe accounting bounds.');
+    }
+    if (!isValidIsoDate(input.startDate) || !isValidIsoDate(input.targetCompletionDate)) {
+      throw new Error('Project start and target completion dates must be valid calendar dates.');
+    }
+    if (input.startDate > input.targetCompletionDate) {
+      throw new Error('Project start date cannot be after target completion date.');
+    }
+
     const projectId = `proj-${crypto.randomUUID().slice(0, 8)}`;
     const project: Project = {
       id: projectId,
       companyId: actor.companyId,
-      code: input.code.trim().toUpperCase(),
+      code: normalizedCode,
       name: input.name.trim(),
       reraNumber: input.reraNumber.trim().toUpperCase(),
       city: input.city.trim(),
@@ -973,7 +1358,7 @@ class RajbuildStore {
     return project;
   }
 
-  public createEmployee(
+  public async createEmployee(
     actor: SafeUser,
     input: {
       fullName: string;
@@ -983,7 +1368,7 @@ class RajbuildStore {
       role: UserRole;
       assignedProjectIds: string[];
     },
-  ): SafeUser {
+  ): Promise<SafeUser> {
     const normalizedEmail = input.email.trim().toLowerCase();
     if (this.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
       throw new Error('An employee with this email address already exists.');
@@ -997,6 +1382,12 @@ class RajbuildStore {
       validCompanyProjectIds.has(pid),
     );
 
+    const passwordHash = await hashPassword(input.password);
+    // Re-check uniqueness after async hash in case of concurrent onboarding for same email
+    if (this.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+      throw new Error('An employee with this email address already exists.');
+    }
+
     const stored: StoredUser = {
       id: `usr-${crypto.randomUUID().slice(0, 8)}`,
       companyId: actor.companyId,
@@ -1006,7 +1397,7 @@ class RajbuildStore {
       role: input.role,
       assignedProjectIds: scopedProjectIds,
       active: true,
-      passwordHash: hashPassword(input.password),
+      passwordHash,
       dataOrigin: 'LIVE',
     };
 
@@ -1053,6 +1444,25 @@ class RajbuildStore {
     if (!vendor || vendor.companyId !== actor.companyId) {
       throw new Error('Selected vendor does not belong to your company.');
     }
+    if (vendor.empanelmentStatus !== 'ACTIVE') {
+      throw new Error(
+        `Vendor ${vendor.name} is currently ${vendor.empanelmentStatus} and cannot receive new RA bills.`,
+      );
+    }
+
+    const normalizedBillNumber = input.billNumber.trim().toUpperCase();
+    const duplicateBill = this.paymentRequests.some(
+      (pr) =>
+        pr.companyId === actor.companyId &&
+        pr.projectId === project.id &&
+        pr.billNumber.toUpperCase() === normalizedBillNumber &&
+        pr.status !== 'REJECTED',
+    );
+    if (duplicateBill) {
+      throw new Error(
+        `RA Bill ${normalizedBillNumber} already exists for project ${project.code}.`,
+      );
+    }
 
     // Deterministic server-side Indian GST, TDS, and Retention calculation
     const tax = calculateConstructionBillTax({
@@ -1070,7 +1480,7 @@ class RajbuildStore {
       projectId: project.id,
       costHeadId: costHead.id,
       vendorId: vendor.id,
-      billNumber: input.billNumber.trim().toUpperCase(),
+      billNumber: normalizedBillNumber,
       workDescription: input.workDescription.trim(),
       ...tax,
       status: 'PENDING_APPROVAL',
@@ -1140,12 +1550,38 @@ class RajbuildStore {
     if (bill.status !== 'APPROVED') {
       throw new Error('Only human-approved payment requests can be disbursed.');
     }
+    if (!bill.reviewedByUserId) {
+      throw new Error('Payment request is missing a recorded human approval signature.');
+    }
+    if (bill.submittedByUserId === actor.id) {
+      throw new Error(
+        'Maker-checker control: the employee who submitted a payment request cannot record its bank disbursement.',
+      );
+    }
+
+    const vendor = this.getVendorById(bill.vendorId);
+    if (!vendor || vendor.empanelmentStatus !== 'ACTIVE') {
+      throw new Error('Disbursement blocked: vendor empanelment is not ACTIVE.');
+    }
+
+    const normalizedUtr = utrReference.trim().toUpperCase();
+    const duplicateUtr = this.paymentRequests.some(
+      (pr) =>
+        pr.companyId === actor.companyId &&
+        pr.id !== bill.id &&
+        pr.utrReference?.toUpperCase() === normalizedUtr,
+    );
+    if (duplicateUtr) {
+      throw new Error(
+        `UTR reference ${normalizedUtr} has already been recorded on another payment disbursement.`,
+      );
+    }
 
     bill.status = 'PAID';
     bill.paidByUserId = actor.id;
     bill.paidByName = actor.fullName;
     bill.paidAtIso = new Date().toISOString();
-    bill.utrReference = utrReference.trim().toUpperCase();
+    bill.utrReference = normalizedUtr;
 
     this.appendAuditLog({
       companyId: actor.companyId,
@@ -1177,8 +1613,25 @@ class RajbuildStore {
     if (!costHead || costHead.projectId !== project.id) {
       throw new Error('BOQ cost head not found in project.');
     }
-    if (costHead.revisedBudgetPaise + input.deltaPaise <= 0) {
-      throw new Error('Proposed revision would reduce cost head budget to zero or below.');
+    const roundedDeltaPaise = Math.round(input.deltaPaise);
+    if (
+      !Number.isSafeInteger(roundedDeltaPaise) ||
+      roundedDeltaPaise === 0 ||
+      Math.abs(roundedDeltaPaise) > MAX_SAFE_BUDGET_PAISE
+    ) {
+      throw new Error('Budget revision delta must be a non-zero integer within safe accounting bounds.');
+    }
+    if (
+      costHead.revisedBudgetPaise + roundedDeltaPaise <= 0 ||
+      project.revisedBudgetPaise + roundedDeltaPaise <= 0
+    ) {
+      throw new Error('Proposed revision would reduce cost head or project budget to zero or below.');
+    }
+    if (
+      costHead.revisedBudgetPaise + roundedDeltaPaise > MAX_SAFE_BUDGET_PAISE ||
+      project.revisedBudgetPaise + roundedDeltaPaise > MAX_SAFE_BUDGET_PAISE
+    ) {
+      throw new Error('Proposed revision exceeds safe accounting budget limits.');
     }
 
     const seq = this.budgetRevisions.filter((b) => b.projectId === project.id).length + 1;
@@ -1188,7 +1641,7 @@ class RajbuildStore {
       projectId: project.id,
       costHeadId: costHead.id,
       revisionNumber: `BCR-${project.code.split('-')[1] ?? 'PRJ'}-${String(seq).padStart(3, '0')}`,
-      deltaPaise: Math.round(input.deltaPaise),
+      deltaPaise: roundedDeltaPaise,
       justification: input.justification.trim(),
       status: 'PENDING_APPROVAL',
       submittedByUserId: actor.id,
@@ -1226,20 +1679,41 @@ class RajbuildStore {
       throw new Error(`Budget revision is already ${rev.status}.`);
     }
 
+    let costHead: BoqCostHead | null = null;
+    let project: Project | null = null;
+    if (decision === 'APPROVED') {
+      costHead = this.getCostHeadById(rev.costHeadId);
+      project = this.getProjectById(rev.projectId);
+      if (!costHead || !project) {
+        throw new Error('Associated BOQ cost head or project was not found.');
+      }
+      const nextCostHeadBudget = costHead.revisedBudgetPaise + rev.deltaPaise;
+      const nextProjectBudget = project.revisedBudgetPaise + rev.deltaPaise;
+      if (nextCostHeadBudget <= 0 || nextProjectBudget <= 0) {
+        throw new Error(
+          'Approval blocked: applying this revision would reduce the cost head or project revised budget to zero or below.',
+        );
+      }
+      if (
+        !Number.isSafeInteger(nextCostHeadBudget) ||
+        !Number.isSafeInteger(nextProjectBudget) ||
+        nextCostHeadBudget > MAX_SAFE_BUDGET_PAISE ||
+        nextProjectBudget > MAX_SAFE_BUDGET_PAISE
+      ) {
+        throw new Error('Approval blocked: resulting revised budget exceeds safe accounting bounds.');
+      }
+    }
+
     rev.status = decision;
     rev.reviewedByUserId = actor.id;
     rev.reviewedByName = actor.fullName;
     rev.reviewedAtIso = new Date().toISOString();
     rev.reviewNotes = reviewNotes.trim();
 
-    if (decision === 'APPROVED') {
-      const costHead = this.getCostHeadById(rev.costHeadId);
-      const project = this.getProjectById(rev.projectId);
-      if (costHead && project) {
-        costHead.approvedAmendmentsPaise += rev.deltaPaise;
-        costHead.revisedBudgetPaise += rev.deltaPaise;
-        project.revisedBudgetPaise += rev.deltaPaise;
-      }
+    if (decision === 'APPROVED' && costHead && project) {
+      costHead.approvedAmendmentsPaise += rev.deltaPaise;
+      costHead.revisedBudgetPaise += rev.deltaPaise;
+      project.revisedBudgetPaise += rev.deltaPaise;
     }
 
     this.appendAuditLog({
@@ -1305,6 +1779,301 @@ class RajbuildStore {
     });
 
     return dpr;
+  }
+
+  public createVendor(
+    actor: SafeUser,
+    input: {
+      name: string;
+      vendorRole: VendorRoleType;
+      tradeCategory: string;
+      gstin: string;
+      contractorType: ContractorType;
+      defaultTdsSection: TdsSection;
+      contactPerson: string;
+      contactPhone: string;
+      contactEmail: string;
+      msmeRegistered: boolean;
+    },
+  ): { vendor: Vendor; verification: GstinVerificationResult } {
+    const company = this.getCompanyById(actor.companyId);
+    if (!company) {
+      throw new Error('Tenant company record not found.');
+    }
+
+    const verification = verifyIndianGstin(input.gstin, company.stateCode);
+    if (!verification.valid) {
+      throw new Error(verification.issues[0] ?? 'GSTIN failed Indian structural & Mod-36 checksum verification.');
+    }
+
+    const duplicate = this.vendors.some(
+      (v) => v.companyId === actor.companyId && v.gstin === verification.gstin,
+    );
+    if (duplicate) {
+      throw new Error(`A supplier or contractor with GSTIN ${verification.gstin} is already registered.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const vendor: Vendor = {
+      id: `vnd-${crypto.randomUUID().slice(0, 8)}`,
+      companyId: actor.companyId,
+      name: input.name.trim(),
+      vendorRole: input.vendorRole,
+      tradeCategory: input.tradeCategory.trim(),
+      gstin: verification.gstin,
+      pan: verification.pan,
+      stateCode: verification.stateCode,
+      stateName: verification.stateName,
+      contractorType: input.contractorType,
+      defaultTdsSection: input.defaultTdsSection,
+      contactPerson: input.contactPerson.trim(),
+      contactPhone: input.contactPhone.trim(),
+      contactEmail: input.contactEmail.trim().toLowerCase(),
+      msmeRegistered: input.msmeRegistered,
+      empanelmentStatus: 'ACTIVE',
+      gstinVerificationStatus: 'VERIFIED_CHECKSUM',
+      gstinEntityType: verification.entityTypeLabel,
+      gstinVerifiedAtIso: nowIso,
+      gstinVerifiedByName: actor.fullName,
+      dataOrigin: 'LIVE',
+    };
+
+    this.vendors.unshift(vendor);
+
+    this.appendAuditLog({
+      companyId: actor.companyId,
+      actor,
+      action: 'VENDOR_CREATED',
+      entityType: 'VENDOR',
+      entityId: vendor.id,
+      summary: `Onboarded ${vendor.name} (${vendor.vendorRole}) with verified GSTIN ${vendor.gstin} (${vendor.stateName}).`,
+    });
+
+    return { vendor, verification };
+  }
+
+  public verifyExistingVendorGstin(
+    actor: SafeUser,
+    vendorId: string,
+    liveLookup?: GstnLiveLookupResult,
+  ): { vendor: Vendor; verification: GstinVerificationResult } {
+    const vendor = this.getVendorById(vendorId);
+    if (!vendor || vendor.companyId !== actor.companyId) {
+      throw new Error('Vendor not found in your company.');
+    }
+    const company = this.getCompanyById(actor.companyId);
+    if (!company) {
+      throw new Error('Tenant company record not found.');
+    }
+
+    const verification = verifyIndianGstin(vendor.gstin, company.stateCode);
+    if (liveLookup) {
+      verification.liveLookup = liveLookup;
+      if (liveLookup.status === 'LIVE_VERIFIED' && liveLookup.taxpayer) {
+        verification.verificationBasis =
+          liveLookup.provider === 'APPYFLOW' ? 'APPYFLOW_GST_API' : 'GSTN_PUBLIC_API';
+        vendor.gstinLiveStatus = liveLookup.taxpayer.registrationStatus;
+        vendor.gstinLegalName = liveLookup.taxpayer.legalName;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    vendor.gstinVerificationStatus = verification.valid ? 'VERIFIED_CHECKSUM' : 'MISMATCH';
+    vendor.gstinEntityType = verification.entityTypeLabel;
+    vendor.gstinVerifiedAtIso = nowIso;
+    vendor.gstinVerifiedByName = actor.fullName;
+
+    const providerLabel =
+      liveLookup?.provider === 'APPYFLOW' ? 'Appyflow GST API' : 'GSTN Public API';
+    const liveNote =
+      liveLookup?.status === 'LIVE_VERIFIED' && liveLookup.taxpayer
+        ? ` | ${providerLabel}: ${liveLookup.taxpayer.registrationStatusRaw} (${liveLookup.taxpayer.legalName})`
+        : '';
+
+    this.appendAuditLog({
+      companyId: actor.companyId,
+      actor,
+      action: 'VENDOR_GSTIN_VERIFIED',
+      entityType: 'VENDOR',
+      entityId: vendor.id,
+      summary: verification.valid
+        ? `Verified GSTIN ${vendor.gstin} for ${vendor.name} (${verification.stateName}, ${verification.entityTypeLabel}, Mod-36 checksum passed${liveNote}).`
+        : `Flagged GSTIN ${vendor.gstin} mismatch for ${vendor.name}: ${verification.issues.join(' ')}`,
+    });
+
+    return { vendor, verification };
+  }
+
+  public addVendorEvaluation(
+    actor: SafeUser,
+    input: {
+      vendorId: string;
+      projectId?: string;
+      qualityScore: number;
+      timelinessScore: number;
+      safetyScore: number;
+      documentationScore: number;
+      remarks: string;
+    },
+  ): VendorEvaluation {
+    const vendor = this.getVendorById(input.vendorId);
+    if (!vendor || vendor.companyId !== actor.companyId) {
+      throw new Error('Vendor not found in your company.');
+    }
+
+    if (input.projectId) {
+      const project = this.getProjectById(input.projectId);
+      if (!project || project.companyId !== actor.companyId) {
+        throw new Error('Selected project was not found in your company.');
+      }
+      if (!canAccessProject(actor, project.companyId, project.id).allowed) {
+        throw new Error('You are not assigned to the selected project.');
+      }
+    }
+
+    const compositeScore = calculateEvaluationComposite({
+      qualityScore: input.qualityScore,
+      timelinessScore: input.timelinessScore,
+      safetyScore: input.safetyScore,
+      documentationScore: input.documentationScore,
+    });
+
+    const evaluation: VendorEvaluation = {
+      id: `vev-${crypto.randomUUID().slice(0, 8)}`,
+      companyId: actor.companyId,
+      vendorId: vendor.id,
+      projectId: input.projectId || undefined,
+      qualityScore: input.qualityScore,
+      timelinessScore: input.timelinessScore,
+      safetyScore: input.safetyScore,
+      documentationScore: input.documentationScore,
+      compositeScore,
+      remarks: input.remarks.trim(),
+      evaluatedByUserId: actor.id,
+      evaluatedByName: actor.fullName,
+      evaluatedAtIso: new Date().toISOString(),
+      dataOrigin: 'LIVE',
+    };
+
+    this.vendorEvaluations.unshift(evaluation);
+
+    this.appendAuditLog({
+      companyId: actor.companyId,
+      projectId: evaluation.projectId,
+      actor,
+      action: 'VENDOR_RATED',
+      entityType: 'VENDOR',
+      entityId: vendor.id,
+      summary: `Rated ${vendor.name} at ${compositeScore.toFixed(2)}/5.00 (Q:${input.qualityScore} T:${input.timelinessScore} S:${input.safetyScore} D:${input.documentationScore}).`,
+    });
+
+    return evaluation;
+  }
+
+  public addVendorComplianceItem(
+    actor: SafeUser,
+    input: {
+      vendorId: string;
+      category: ComplianceCategory;
+      title: string;
+      dueDate: string;
+      referenceNumber?: string;
+      notes?: string;
+    },
+  ): VendorComplianceItem {
+    const vendor = this.getVendorById(input.vendorId);
+    if (!vendor || vendor.companyId !== actor.companyId) {
+      throw new Error('Vendor not found in your company.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const item: VendorComplianceItem = {
+      id: `cmp-${crypto.randomUUID().slice(0, 8)}`,
+      companyId: actor.companyId,
+      vendorId: vendor.id,
+      category: input.category,
+      title: input.title.trim(),
+      dueDate: input.dueDate,
+      status: 'PENDING',
+      referenceNumber: input.referenceNumber?.trim() || undefined,
+      notes: input.notes?.trim() || undefined,
+      updatedAtIso: nowIso,
+      dataOrigin: 'LIVE',
+    };
+
+    this.vendorComplianceItems.push(item);
+
+    this.appendAuditLog({
+      companyId: actor.companyId,
+      actor,
+      action: 'VENDOR_COMPLIANCE_UPDATED',
+      entityType: 'VENDOR',
+      entityId: vendor.id,
+      summary: `Added compliance tracker "${item.title}" for ${vendor.name} (Due ${item.dueDate} IST).`,
+    });
+
+    return item;
+  }
+
+  public updateVendorComplianceStatus(
+    actor: SafeUser,
+    vendorId: string,
+    itemId: string,
+    input: {
+      status: ComplianceItemStatus;
+      referenceNumber?: string;
+      dueDate?: string;
+      notes?: string;
+    },
+  ): VendorComplianceItem {
+    const vendor = this.getVendorById(vendorId);
+    if (!vendor || vendor.companyId !== actor.companyId) {
+      throw new Error('Vendor not found in your company.');
+    }
+
+    const item = this.vendorComplianceItems.find(
+      (entry) =>
+        entry.id === itemId &&
+        entry.vendorId === vendor.id &&
+        entry.companyId === actor.companyId,
+    );
+    if (!item) {
+      throw new Error('Compliance tracker item not found.');
+    }
+
+    const nowIso = new Date().toISOString();
+    item.status = input.status;
+    if (input.referenceNumber !== undefined) {
+      item.referenceNumber = input.referenceNumber.trim() || undefined;
+    }
+    if (input.dueDate) {
+      item.dueDate = input.dueDate;
+    }
+    if (input.notes !== undefined) {
+      item.notes = input.notes.trim() || undefined;
+    }
+    item.updatedAtIso = nowIso;
+    if (input.status === 'COMPLIANT') {
+      item.verifiedByName = actor.fullName;
+      item.verifiedAtIso = nowIso;
+    } else {
+      item.verifiedByName = undefined;
+      item.verifiedAtIso = undefined;
+    }
+
+    this.appendAuditLog({
+      companyId: actor.companyId,
+      actor,
+      action: 'VENDOR_COMPLIANCE_UPDATED',
+      entityType: 'VENDOR',
+      entityId: vendor.id,
+      summary:
+        input.status === 'COMPLIANT'
+          ? `Marked "${item.title}" for ${vendor.name} COMPLIANT${item.referenceNumber ? ` (Ref: ${item.referenceNumber})` : ''}.`
+          : `Re-opened "${item.title}" for ${vendor.name} as PENDING (Due ${item.dueDate} IST).`,
+    });
+
+    return item;
   }
 }
 

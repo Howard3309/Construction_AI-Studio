@@ -14,7 +14,7 @@ interface OverviewSectionProps {
   workspace: WorkspacePayload;
   selectedProjectId: string;
   onSelectProject: (projectId: string) => void;
-  onNavigateTab: (tab: 'OVERVIEW' | 'PAYMENTS' | 'BUDGET' | 'DPR' | 'TEAM' | 'AUDIT') => void;
+  onNavigateTab: (tab: 'OVERVIEW' | 'PAYMENTS' | 'BUDGET' | 'VENDORS' | 'DPR' | 'TEAM' | 'AUDIT') => void;
   onRefresh: () => Promise<void>;
 }
 

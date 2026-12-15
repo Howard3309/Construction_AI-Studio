@@ -601,6 +601,7 @@ export function PaymentsSection({
                     action: 'MARK_PAYMENT_PAID',
                     targetCompanyId: bill.companyId,
                     targetProjectId: bill.projectId,
+                    submittedByUserId: bill.submittedByUserId,
                   }).allowed;
 
                   const isMakerSelf = bill.submittedByUserId === workspace.currentUser.id;

@@ -88,22 +88,77 @@ CREATE INDEX IF NOT EXISTS idx_project_memberships_user ON project_memberships(c
 
 -- 5. Contractors, Suppliers & Consultants
 CREATE TABLE IF NOT EXISTS vendors (
-  id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  company_id          UUID NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
-  name                TEXT NOT NULL,
-  trade_category      TEXT NOT NULL,
-  gstin               CHAR(15) NOT NULL,
-  pan                 CHAR(10) NOT NULL,
-  state_code          CHAR(2) NOT NULL,
-  state_name          TEXT NOT NULL,
-  contractor_type     TEXT NOT NULL CHECK (contractor_type IN ('INDIVIDUAL_HUF', 'COMPANY_FIRM', 'PROFESSIONAL')),
-  default_tds_section TEXT NOT NULL CHECK (default_tds_section IN ('NONE', '194C_INDIVIDUAL', '194C_COMPANY', '194J_PROFESSIONAL')),
-  data_origin         TEXT NOT NULL DEFAULT 'LIVE' CHECK (data_origin IN ('DEMO', 'LIVE')),
-  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  id                        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id                UUID NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
+  name                      TEXT NOT NULL,
+  vendor_role               TEXT NOT NULL DEFAULT 'CONTRACTOR' CHECK (vendor_role IN ('CONTRACTOR', 'MATERIAL_SUPPLIER', 'CONSULTANT')),
+  trade_category            TEXT NOT NULL,
+  gstin                     CHAR(15) NOT NULL,
+  pan                       CHAR(10) NOT NULL,
+  state_code                CHAR(2) NOT NULL,
+  state_name                TEXT NOT NULL,
+  contractor_type           TEXT NOT NULL CHECK (contractor_type IN ('INDIVIDUAL_HUF', 'COMPANY_FIRM', 'PROFESSIONAL')),
+  default_tds_section       TEXT NOT NULL CHECK (default_tds_section IN ('NONE', '194C_INDIVIDUAL', '194C_COMPANY', '194J_PROFESSIONAL')),
+  contact_person            TEXT NOT NULL,
+  contact_phone             TEXT NOT NULL,
+  contact_email             TEXT NOT NULL,
+  msme_registered           BOOLEAN NOT NULL DEFAULT FALSE,
+  empanelment_status        TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (empanelment_status IN ('ACTIVE', 'ON_HOLD')),
+  gstin_verification_status TEXT NOT NULL DEFAULT 'PENDING_CHECK' CHECK (gstin_verification_status IN ('VERIFIED_CHECKSUM', 'PENDING_CHECK', 'MISMATCH')),
+  gstin_entity_type         TEXT,
+  gstin_verified_at         TIMESTAMPTZ,
+  gstin_verified_by_user_id UUID REFERENCES users(id) ON DELETE RESTRICT,
+  data_origin               TEXT NOT NULL DEFAULT 'LIVE' CHECK (data_origin IN ('DEMO', 'LIVE')),
+  created_at                TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (company_id, gstin)
 );
 
 CREATE INDEX IF NOT EXISTS idx_vendors_company_id ON vendors(company_id);
+
+-- 5b. Structured Vendor Performance Evaluations
+CREATE TABLE IF NOT EXISTS vendor_evaluations (
+  id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id           UUID NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
+  vendor_id            UUID NOT NULL REFERENCES vendors(id) ON DELETE RESTRICT,
+  project_id           UUID REFERENCES projects(id) ON DELETE RESTRICT,
+  quality_score        NUMERIC(3,2) NOT NULL CHECK (quality_score BETWEEN 1 AND 5),
+  timeliness_score     NUMERIC(3,2) NOT NULL CHECK (timeliness_score BETWEEN 1 AND 5),
+  safety_score         NUMERIC(3,2) NOT NULL CHECK (safety_score BETWEEN 1 AND 5),
+  documentation_score  NUMERIC(3,2) NOT NULL CHECK (documentation_score BETWEEN 1 AND 5),
+  composite_score      NUMERIC(3,2) NOT NULL CHECK (composite_score BETWEEN 1 AND 5),
+  remarks              TEXT NOT NULL,
+  evaluated_by_user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  evaluated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  data_origin          TEXT NOT NULL DEFAULT 'LIVE' CHECK (data_origin IN ('DEMO', 'LIVE'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_vendor_evaluations_company_vendor ON vendor_evaluations(company_id, vendor_id);
+
+-- 5c. Statutory & Contractual Compliance Due Date Tracker
+CREATE TABLE IF NOT EXISTS vendor_compliance_items (
+  id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id           UUID NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
+  vendor_id            UUID NOT NULL REFERENCES vendors(id) ON DELETE RESTRICT,
+  category             TEXT NOT NULL CHECK (category IN (
+                         'GSTR_1_FILING',
+                         'EPF_ESIC_CHALLAN',
+                         'BOCW_LABOUR_LICENSE',
+                         'CAR_WC_INSURANCE',
+                         'MSME_UDYAM',
+                         'SAFETY_TEST_CERT'
+                       )),
+  title                TEXT NOT NULL,
+  due_date             DATE NOT NULL,
+  status               TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'COMPLIANT')),
+  reference_number     TEXT,
+  notes                TEXT,
+  verified_by_user_id  UUID REFERENCES users(id) ON DELETE RESTRICT,
+  verified_at          TIMESTAMPTZ,
+  updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  data_origin          TEXT NOT NULL DEFAULT 'LIVE' CHECK (data_origin IN ('DEMO', 'LIVE'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_vendor_compliance_company_due ON vendor_compliance_items(company_id, due_date ASC);
 
 -- 6. BOQ Cost Heads (Project Budget Control)
 CREATE TABLE IF NOT EXISTS boq_cost_heads (

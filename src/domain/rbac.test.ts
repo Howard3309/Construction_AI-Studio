@@ -112,4 +112,49 @@ test('keeps External Auditor strictly read-only', () => {
     }).allowed,
     false,
   );
+  assert.equal(
+    authorizeAction({
+      user: auditor,
+      action: 'LOOKUP_GST_PORTAL',
+      targetCompanyId: 'comp-raj',
+    }).allowed,
+    false,
+  );
+  assert.equal(
+    authorizeAction({
+      user: siteEngineer,
+      action: 'LOOKUP_GST_PORTAL',
+      targetCompanyId: 'comp-raj',
+    }).allowed,
+    false,
+  );
+  assert.equal(
+    authorizeAction({
+      user: projectManager,
+      action: 'LOOKUP_GST_PORTAL',
+      targetCompanyId: 'comp-raj',
+    }).allowed,
+    true,
+  );
+});
+
+test('blocks payment submitter from recording bank disbursement UTR on own submission', () => {
+  const selfDisburse = authorizeAction({
+    user: financeController,
+    action: 'MARK_PAYMENT_PAID',
+    targetCompanyId: 'comp-raj',
+    targetProjectId: 'proj-tower-a',
+    submittedByUserId: financeController.id,
+  });
+  assert.equal(selfDisburse.allowed, false);
+  assert.match(selfDisburse.reason ?? '', /Maker-checker/);
+
+  const peerDisburse = authorizeAction({
+    user: companyAdmin,
+    action: 'MARK_PAYMENT_PAID',
+    targetCompanyId: 'comp-raj',
+    targetProjectId: 'proj-tower-a',
+    submittedByUserId: financeController.id,
+  });
+  assert.equal(peerDisburse.allowed, true);
 });

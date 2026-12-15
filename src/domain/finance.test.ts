@@ -180,3 +180,19 @@ test('aggregates portfolio financial metrics deterministically across statuses',
   assert.equal(summary.totalRetentionHeldPaise, rupeesToPaise(100_000));
   assert.equal(summary.remainingBudgetPaise, rupeesToPaise(9_640_000));
 });
+
+test('rejects taxable values that would overflow safe integer arithmetic during GST multiplication', () => {
+  assert.throws(
+    () =>
+      calculateConstructionBillTax({
+        taxablePaise: 5e15, // Previously passed isSafeInteger, then overflowed at * 18
+        gstRatePercent: 18,
+        companyStateCode: '27',
+        vendorStateCode: '27',
+        tdsSection: '194C_COMPANY',
+        retentionPercent: 5,
+      }),
+    /safe accounting bounds/i,
+  );
+  assert.throws(() => rupeesToPaise(1e15), /safe integer paise precision/i);
+});

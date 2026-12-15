@@ -8,17 +8,23 @@ import {
   LogOut,
   Menu,
   Shield,
+  Truck,
   Users,
   X,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { getTodayISTDateString } from './domain/finance.ts';
 import { ROLE_LABELS, authorizeAction } from './domain/rbac.ts';
+import { summarizeComplianceItems } from './domain/vendors.ts';
 import type { WorkspacePayload } from './domain/types.ts';
 import {
   type AuthResponse,
   type BootstrapStatusResponse,
   api,
+  setFirestoreMode,
   setSessionToken,
 } from './lib/api.ts';
+import { auth } from './lib/firebase.ts';
 import { AuditSection } from './components/AuditSection.tsx';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import { BudgetSection } from './components/BudgetSection.tsx';
@@ -26,13 +32,15 @@ import { OverviewSection } from './components/OverviewSection.tsx';
 import { PaymentsSection } from './components/PaymentsSection.tsx';
 import { SiteProgressSection } from './components/SiteProgressSection.tsx';
 import { TeamSection } from './components/TeamSection.tsx';
+import { VendorsSection } from './components/VendorsSection.tsx';
 
-type NavTab = 'OVERVIEW' | 'PAYMENTS' | 'BUDGET' | 'DPR' | 'TEAM' | 'AUDIT';
+type NavTab = 'OVERVIEW' | 'PAYMENTS' | 'BUDGET' | 'VENDORS' | 'DPR' | 'TEAM' | 'AUDIT';
 
 const TAB_META: Record<NavTab, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
   OVERVIEW: { label: 'Portfolio Overview', icon: Building2 },
   PAYMENTS: { label: 'Payments & GST', icon: IndianRupee },
   BUDGET: { label: 'Budget Control', icon: FileSpreadsheet },
+  VENDORS: { label: 'Suppliers & Contractors', icon: Truck },
   DPR: { label: 'Site Progress', icon: HardHat },
   TEAM: { label: 'Team & Access', icon: Users },
   AUDIT: { label: 'Audit Trail', icon: Shield },
@@ -41,7 +49,9 @@ const TAB_META: Record<NavTab, { label: string; icon: React.ComponentType<{ clas
 export default function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapStatusResponse | null>(null);
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
-  const [authMode, setAuthMode] = useState<'PASSWORD' | 'SANDBOX_DEMO' | null>(null);
+  const [authMode, setAuthMode] = useState<'FIREBASE_GOOGLE' | 'PASSWORD' | 'SANDBOX_DEMO' | null>(
+    null,
+  );
   const [activeTab, setActiveTab] = useState<NavTab>('OVERVIEW');
   const [selectedProjectId, setSelectedProjectId] = useState<string>('ALL');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -63,9 +73,10 @@ export default function App() {
   }, []);
 
   const handleAuthenticated = useCallback(
-    async (auth: AuthResponse) => {
-      setSessionToken(auth.token);
-      setAuthMode(auth.authMode);
+    async (authResp: AuthResponse) => {
+      setFirestoreMode(false);
+      setSessionToken(authResp.token);
+      setAuthMode(authResp.authMode);
       setSelectedProjectId('ALL');
       setActiveTab('OVERVIEW');
       await refreshWorkspace();
@@ -73,39 +84,62 @@ export default function App() {
     [refreshWorkspace],
   );
 
+  const handleGoogleSignedIn = useCallback(async () => {
+    setFirestoreMode(true);
+    setAuthMode('FIREBASE_GOOGLE');
+    setSelectedProjectId('ALL');
+    setActiveTab('OVERVIEW');
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
+
   useEffect(() => {
     let cancelled = false;
-    async function init() {
+    let bootstrapPromise: Promise<BootstrapStatusResponse> | null = null;
+
+    const getOrLoadBootstrap = () => {
+      if (!bootstrapPromise) {
+        bootstrapPromise = loadBootstrap();
+      }
+      return bootstrapPromise;
+    };
+
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       try {
-        const status = await loadBootstrap();
+        const status = await getOrLoadBootstrap();
         if (cancelled) return;
 
-        // Support ?autostart=1 in local sandbox mode for direct executive preview
-        const params = new URLSearchParams(window.location.search);
-        if (params.get('autostart') === '1' && status.sandboxAvailable) {
-          const defaultPersona = status.sandboxPersonas[0];
-          if (defaultPersona) {
-            const auth = await api.startSandboxSession(defaultPersona.userId);
-            if (!cancelled) {
-              await handleAuthenticated(auth);
+        if (fbUser && fbUser.emailVerified) {
+          setFirestoreMode(true);
+          setAuthMode('FIREBASE_GOOGLE');
+          await refreshWorkspace();
+        } else {
+          const params = new URLSearchParams(window.location.search);
+          if (params.get('autostart') === '1' && status.sandboxAvailable) {
+            const defaultPersona = status.sandboxPersonas[0];
+            if (defaultPersona) {
+              const authResp = await api.startSandboxSession(defaultPersona.userId);
+              if (!cancelled) {
+                await handleAuthenticated(authResp);
+              }
             }
           }
         }
       } catch (err) {
         if (!cancelled) {
           setFatalError(
-            err instanceof Error ? err.message : 'Unable to reach RAJBUILD OS backend.',
+            err instanceof Error ? err.message : 'Unable to reach RAJBUILD OS workspace.',
           );
         }
       } finally {
         if (!cancelled) setLoading(false);
       }
-    }
-    init();
+    });
+
     return () => {
       cancelled = true;
+      unsubscribe();
     };
-  }, [loadBootstrap, handleAuthenticated]);
+  }, [loadBootstrap, handleAuthenticated, refreshWorkspace]);
 
   const handleSignOut = async () => {
     try {
@@ -113,6 +147,7 @@ export default function App() {
     } catch {
       // Ignore logout network error and clear local memory session
     }
+    setFirestoreMode(false);
     setSessionToken(null);
     setWorkspace(null);
     setAuthMode(null);
@@ -150,6 +185,7 @@ export default function App() {
       <AuthScreen
         bootstrap={bootstrap}
         onAuthenticated={handleAuthenticated}
+        onGoogleSignedIn={handleGoogleSignedIn}
         onBootstrapChanged={() => {
           void loadBootstrap();
         }}
@@ -164,8 +200,8 @@ export default function App() {
   }).allowed;
 
   const visibleTabs: NavTab[] = canViewAudit
-    ? ['OVERVIEW', 'PAYMENTS', 'BUDGET', 'DPR', 'TEAM', 'AUDIT']
-    : ['OVERVIEW', 'PAYMENTS', 'BUDGET', 'DPR', 'TEAM'];
+    ? ['OVERVIEW', 'PAYMENTS', 'BUDGET', 'VENDORS', 'DPR', 'TEAM', 'AUDIT']
+    : ['OVERVIEW', 'PAYMENTS', 'BUDGET', 'VENDORS', 'DPR', 'TEAM'];
 
   const pendingBillsCount = workspace.paymentRequests.filter(
     (p) => p.status === 'PENDING_APPROVAL',
@@ -174,6 +210,10 @@ export default function App() {
     (b) => b.status === 'PENDING_APPROVAL',
   ).length;
   const pendingApprovalsCount = pendingBillsCount + pendingRevisionsCount;
+  const overdueComplianceCount = summarizeComplianceItems(
+    workspace.vendorComplianceItems,
+    getTodayISTDateString(),
+  ).overdueCount;
 
   const activeProject =
     selectedProjectId === 'ALL'
@@ -234,6 +274,11 @@ export default function App() {
               {tab === 'BUDGET' && pendingRevisionsCount > 0 && (
                 <span className="text-xs font-mono tabular-nums text-amber-400">
                   {pendingRevisionsCount}
+                </span>
+              )}
+              {tab === 'VENDORS' && overdueComplianceCount > 0 && (
+                <span className="text-xs font-mono tabular-nums text-red-400">
+                  {overdueComplianceCount}
                 </span>
               )}
             </button>
@@ -349,9 +394,11 @@ export default function App() {
         <div className="px-4 sm:px-8 py-2.5 border-b border-slate-200/80 bg-[#F8F9FA] flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>
-              {workspace.storageMode === 'POSTGRESQL'
-                ? 'Live PostgreSQL Database'
-                : 'Local Sandbox Mode (Seeded Demo Data + Live Session Entries)'}
+              {workspace.storageMode === 'FIRESTORE'
+                ? 'Persistent Cloud Database'
+                : workspace.storageMode === 'POSTGRESQL'
+                  ? 'Live PostgreSQL Database'
+                  : 'Local Sandbox Mode (Seeded Demo Data + Live Session Entries)'}
             </span>
             <span aria-hidden="true">·</span>
             <span>
@@ -391,6 +438,14 @@ export default function App() {
 
           {activeTab === 'BUDGET' && (
             <BudgetSection
+              workspace={workspace}
+              selectedProjectId={selectedProjectId}
+              onRefresh={refreshWorkspace}
+            />
+          )}
+
+          {activeTab === 'VENDORS' && (
+            <VendorsSection
               workspace={workspace}
               selectedProjectId={selectedProjectId}
               onRefresh={refreshWorkspace}

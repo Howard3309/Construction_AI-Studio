@@ -116,7 +116,9 @@ export function TeamSection({ workspace, onRefresh }: TeamSectionProps) {
             className="p-6 bg-slate-50 border-b border-slate-200 space-y-4"
           >
             <h3 className="text-sm font-semibold text-slate-900">
-              Create Individual Employee Login (Server scrypt Password Hash)
+              {workspace.storageMode === 'FIRESTORE'
+                ? 'Add Team Member & Assign Project Scope (Persistent Cloud Directory)'
+                : 'Create Individual Employee Login (Server scrypt Password Hash)'}
             </h3>
 
             {formError && (
@@ -156,23 +158,25 @@ export function TeamSection({ workspace, onRefresh }: TeamSectionProps) {
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md font-mono"
                 />
               </div>
-              <div>
-                <label
-                  htmlFor="emp-password"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Initial Password (min 8 chars)
-                </label>
-                <input
-                  id="emp-password"
-                  type="password"
-                  minLength={8}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
-                />
-              </div>
+              {workspace.storageMode !== 'FIRESTORE' && (
+                <div>
+                  <label
+                    htmlFor="emp-password"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Initial Password (min 8 chars)
+                  </label>
+                  <input
+                    id="emp-password"
+                    type="password"
+                    minLength={8}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+                  />
+                </div>
+              )}
               <div>
                 <label htmlFor="emp-desig" className="block text-xs font-medium text-slate-700 mb-1">
                   Designation

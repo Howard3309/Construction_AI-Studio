@@ -49,13 +49,24 @@ export function extractStateCodeFromGstin(gstin: string): string {
 }
 
 /**
+ * Maximum safe taxable invoice value in paise (₹1,00,000 Cr = 1e13 paise).
+ * Guarantees taxablePaise * 28 (max Indian GST rate) stays orders of magnitude below Number.MAX_SAFE_INTEGER (9.007e15).
+ */
+export const MAX_SAFE_TAXABLE_PAISE = 10_000_000_000_000;
+export const MAX_SAFE_BUDGET_PAISE = 100_000_000_000_000; // ₹10,00,000 Cr
+
+/**
  * Converts a rupee numeric amount into exact integer paise to prevent IEEE-754 rounding drift.
  */
 export function rupeesToPaise(rupees: number): number {
   if (!Number.isFinite(rupees)) {
     throw new Error('Rupee amount must be a finite number.');
   }
-  return Math.round(rupees * 100);
+  const paise = Math.round(rupees * 100);
+  if (!Number.isSafeInteger(paise)) {
+    throw new Error('Rupee amount exceeds safe integer paise precision.');
+  }
+  return paise;
 }
 
 export function paiseToRupees(paise: number): number {
@@ -96,8 +107,14 @@ export function calculateConstructionBillTax(
   input: TaxCalculationInput,
 ): TaxCalculationResult {
   const taxablePaise = Math.round(input.taxablePaise);
-  if (!Number.isSafeInteger(taxablePaise) || taxablePaise <= 0) {
-    throw new Error('Taxable value must be a positive integer amount in paise.');
+  if (
+    !Number.isSafeInteger(taxablePaise) ||
+    taxablePaise <= 0 ||
+    taxablePaise > MAX_SAFE_TAXABLE_PAISE
+  ) {
+    throw new Error(
+      'Taxable value must be a positive integer paise amount within safe accounting bounds.',
+    );
   }
   if (!ALLOWED_GST_RATES.includes(input.gstRatePercent)) {
     throw new Error(`Unsupported Indian GST rate: ${String(input.gstRatePercent)}%`);

@@ -1,0 +1,550 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile mapping Firebase Auth UID to tenant company membership.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "companyId": { "type": "string", "description": "Tenant company document ID" },
+        "fullName": { "type": "string", "description": "Employee full name" },
+        "email": { "type": "string", "format": "email", "description": "Verified work email" },
+        "designation": { "type": "string", "description": "Role title or job designation" },
+        "role": {
+          "type": "string",
+          "enum": ["COMPANY_ADMIN", "FINANCE_CONTROLLER", "PROJECT_MANAGER", "SITE_ENGINEER", "AUDITOR"]
+        },
+        "assignedProjectIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "active": { "type": "boolean" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] },
+        "createdAtIso": { "type": "string", "format": "date-time" },
+        "updatedAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "companyId",
+        "fullName",
+        "email",
+        "designation",
+        "role",
+        "assignedProjectIds",
+        "active",
+        "dataOrigin",
+        "createdAtIso",
+        "updatedAtIso"
+      ]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Multi-tenant Indian real estate developer or contractor organization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "legalName": { "type": "string" },
+        "gstin": { "type": "string" },
+        "pan": { "type": "string" },
+        "stateCode": { "type": "string" },
+        "stateName": { "type": "string" },
+        "city": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] },
+        "createdAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "legalName",
+        "gstin",
+        "pan",
+        "stateCode",
+        "stateName",
+        "city",
+        "ownerUid",
+        "dataOrigin",
+        "createdAtIso"
+      ]
+    },
+    "CompanyMember": {
+      "title": "CompanyMember",
+      "description": "Tenant RBAC membership record governing role and assigned project scope.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "designation": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["COMPANY_ADMIN", "FINANCE_CONTROLLER", "PROJECT_MANAGER", "SITE_ENGINEER", "AUDITOR"]
+        },
+        "assignedProjectIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "active": { "type": "boolean" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] },
+        "createdAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "fullName",
+        "email",
+        "designation",
+        "role",
+        "assignedProjectIds",
+        "active",
+        "dataOrigin",
+        "createdAtIso"
+      ]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "RERA-registered construction project with original and revised budgets in integer paise.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "reraNumber": { "type": "string" },
+        "city": { "type": "string" },
+        "stateCode": { "type": "string" },
+        "stateName": { "type": "string" },
+        "projectType": {
+          "type": "string",
+          "enum": ["RESIDENTIAL_HIGHRISE", "COMMERCIAL_PARK", "INDUSTRIAL_LOGISTICS", "VILLA_TOWNSHIP"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PLANNING", "ACTIVE", "HANDOVER", "COMPLETED"]
+        },
+        "originalBudgetPaise": { "type": "integer" },
+        "revisedBudgetPaise": { "type": "integer" },
+        "startDate": { "type": "string" },
+        "targetCompletionDate": { "type": "string" },
+        "physicalProgressPercent": { "type": "number" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "code",
+        "name",
+        "reraNumber",
+        "city",
+        "stateCode",
+        "stateName",
+        "projectType",
+        "status",
+        "originalBudgetPaise",
+        "revisedBudgetPaise",
+        "startDate",
+        "targetCompletionDate",
+        "physicalProgressPercent",
+        "dataOrigin"
+      ]
+    },
+    "BoqCostHead": {
+      "title": "BoqCostHead",
+      "description": "Bill of Quantities cost head budget line in integer paise.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "costCode": { "type": "string" },
+        "title": { "type": "string" },
+        "originalBudgetPaise": { "type": "integer" },
+        "approvedAmendmentsPaise": { "type": "integer" },
+        "revisedBudgetPaise": { "type": "integer" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "projectId",
+        "costCode",
+        "title",
+        "originalBudgetPaise",
+        "approvedAmendmentsPaise",
+        "revisedBudgetPaise",
+        "dataOrigin"
+      ]
+    },
+    "Vendor": {
+      "title": "Vendor",
+      "description": "Empaneled supplier, contractor, or consultant with GSTIN verification metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "name": { "type": "string" },
+        "vendorRole": { "type": "string", "enum": ["CONTRACTOR", "MATERIAL_SUPPLIER", "CONSULTANT"] },
+        "tradeCategory": { "type": "string" },
+        "gstin": { "type": "string" },
+        "pan": { "type": "string" },
+        "stateCode": { "type": "string" },
+        "stateName": { "type": "string" },
+        "contractorType": { "type": "string", "enum": ["INDIVIDUAL_HUF", "COMPANY_FIRM", "PROFESSIONAL"] },
+        "defaultTdsSection": {
+          "type": "string",
+          "enum": ["NONE", "194C_INDIVIDUAL", "194C_COMPANY", "194J_PROFESSIONAL"]
+        },
+        "contactPerson": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "contactEmail": { "type": "string", "format": "email" },
+        "msmeRegistered": { "type": "boolean" },
+        "empanelmentStatus": { "type": "string", "enum": ["ACTIVE", "ON_HOLD"] },
+        "gstinVerificationStatus": {
+          "type": "string",
+          "enum": ["VERIFIED_CHECKSUM", "PENDING_CHECK", "MISMATCH"]
+        },
+        "gstinEntityType": { "type": "string" },
+        "gstinVerifiedAtIso": { "type": "string" },
+        "gstinVerifiedByName": { "type": "string" },
+        "gstinLiveStatus": { "type": "string", "enum": ["ACTIVE", "CANCELLED", "SUSPENDED", "UNKNOWN"] },
+        "gstinLegalName": { "type": "string" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "name",
+        "vendorRole",
+        "tradeCategory",
+        "gstin",
+        "pan",
+        "stateCode",
+        "stateName",
+        "contractorType",
+        "defaultTdsSection",
+        "contactPerson",
+        "contactPhone",
+        "contactEmail",
+        "msmeRegistered",
+        "empanelmentStatus",
+        "gstinVerificationStatus",
+        "dataOrigin"
+      ]
+    },
+    "VendorEvaluation": {
+      "title": "VendorEvaluation",
+      "description": "Immutable vendor performance evaluation scorecard (1-5 integer metrics).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "qualityScore": { "type": "integer" },
+        "timelinessScore": { "type": "integer" },
+        "safetyScore": { "type": "integer" },
+        "documentationScore": { "type": "integer" },
+        "compositeScore": { "type": "number" },
+        "remarks": { "type": "string" },
+        "evaluatedByUserId": { "type": "string" },
+        "evaluatedByName": { "type": "string" },
+        "evaluatedAtIso": { "type": "string", "format": "date-time" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "vendorId",
+        "qualityScore",
+        "timelinessScore",
+        "safetyScore",
+        "documentationScore",
+        "compositeScore",
+        "remarks",
+        "evaluatedByUserId",
+        "evaluatedByName",
+        "evaluatedAtIso",
+        "dataOrigin"
+      ]
+    },
+    "VendorComplianceItem": {
+      "title": "VendorComplianceItem",
+      "description": "Statutory or contractual compliance due-date tracker item for a vendor.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": [
+            "GSTR_1_FILING",
+            "EPF_ESIC_CHALLAN",
+            "BOCW_LABOUR_LICENSE",
+            "CAR_WC_INSURANCE",
+            "MSME_UDYAM",
+            "SAFETY_TEST_CERT"
+          ]
+        },
+        "title": { "type": "string" },
+        "dueDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "COMPLIANT"] },
+        "referenceNumber": { "type": "string" },
+        "notes": { "type": "string" },
+        "verifiedByName": { "type": "string" },
+        "verifiedAtIso": { "type": "string" },
+        "updatedAtIso": { "type": "string", "format": "date-time" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "vendorId",
+        "category",
+        "title",
+        "dueDate",
+        "status",
+        "updatedAtIso",
+        "dataOrigin"
+      ]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "RA bill / vendor payment request with deterministic GST, TDS, retention, and maker-checker workflow.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "costHeadId": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "billNumber": { "type": "string" },
+        "workDescription": { "type": "string" },
+        "taxablePaise": { "type": "integer" },
+        "gstRatePercent": { "type": "integer" },
+        "supplyType": { "type": "string", "enum": ["INTRA_STATE", "INTER_STATE"] },
+        "cgstPaise": { "type": "integer" },
+        "sgstPaise": { "type": "integer" },
+        "igstPaise": { "type": "integer" },
+        "totalGstPaise": { "type": "integer" },
+        "grossInvoicePaise": { "type": "integer" },
+        "tdsSection": {
+          "type": "string",
+          "enum": ["NONE", "194C_INDIVIDUAL", "194C_COMPANY", "194J_PROFESSIONAL"]
+        },
+        "tdsRatePercent": { "type": "number" },
+        "tdsPaise": { "type": "integer" },
+        "retentionPercent": { "type": "number" },
+        "retentionPaise": { "type": "integer" },
+        "netPayablePaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING_APPROVAL", "APPROVED", "REJECTED", "PAID"] },
+        "submittedByUserId": { "type": "string" },
+        "submittedByName": { "type": "string" },
+        "submittedAtIso": { "type": "string", "format": "date-time" },
+        "reviewedByUserId": { "type": "string" },
+        "reviewedByName": { "type": "string" },
+        "reviewedAtIso": { "type": "string" },
+        "reviewNotes": { "type": "string" },
+        "paidByUserId": { "type": "string" },
+        "paidByName": { "type": "string" },
+        "paidAtIso": { "type": "string" },
+        "utrReference": { "type": "string" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "projectId",
+        "costHeadId",
+        "vendorId",
+        "billNumber",
+        "workDescription",
+        "taxablePaise",
+        "gstRatePercent",
+        "supplyType",
+        "cgstPaise",
+        "sgstPaise",
+        "igstPaise",
+        "totalGstPaise",
+        "grossInvoicePaise",
+        "tdsSection",
+        "tdsRatePercent",
+        "tdsPaise",
+        "retentionPercent",
+        "retentionPaise",
+        "netPayablePaise",
+        "status",
+        "submittedByUserId",
+        "submittedByName",
+        "submittedAtIso",
+        "dataOrigin"
+      ]
+    },
+    "BudgetRevision": {
+      "title": "BudgetRevision",
+      "description": "BOQ budget amendment proposal subject to maker-checker approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "costHeadId": { "type": "string" },
+        "revisionNumber": { "type": "string" },
+        "deltaPaise": { "type": "integer" },
+        "justification": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_APPROVAL", "APPROVED", "REJECTED"] },
+        "submittedByUserId": { "type": "string" },
+        "submittedByName": { "type": "string" },
+        "submittedAtIso": { "type": "string", "format": "date-time" },
+        "reviewedByUserId": { "type": "string" },
+        "reviewedByName": { "type": "string" },
+        "reviewedAtIso": { "type": "string" },
+        "reviewNotes": { "type": "string" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "projectId",
+        "costHeadId",
+        "revisionNumber",
+        "deltaPaise",
+        "justification",
+        "status",
+        "submittedByUserId",
+        "submittedByName",
+        "submittedAtIso",
+        "dataOrigin"
+      ]
+    },
+    "SiteDpr": {
+      "title": "SiteDpr",
+      "description": "Immutable daily progress report logged from a construction site.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "reportDate": { "type": "string" },
+        "weather": { "type": "string", "enum": ["CLEAR", "HUMID", "LIGHT_RAIN", "HEAVY_RAIN"] },
+        "skilledLabourCount": { "type": "integer" },
+        "unskilledLabourCount": { "type": "integer" },
+        "concretePouredCum": { "type": "number" },
+        "steelConsumedMt": { "type": "number" },
+        "milestoneSummary": { "type": "string" },
+        "safetyIncidentCount": { "type": "integer" },
+        "loggedByUserId": { "type": "string" },
+        "loggedByName": { "type": "string" },
+        "loggedAtIso": { "type": "string", "format": "date-time" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "projectId",
+        "reportDate",
+        "weather",
+        "skilledLabourCount",
+        "unskilledLabourCount",
+        "concretePouredCum",
+        "steelConsumedMt",
+        "milestoneSummary",
+        "safetyIncidentCount",
+        "loggedByUserId",
+        "loggedByName",
+        "loggedAtIso",
+        "dataOrigin"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only governance and financial audit trail event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "actorUserId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": {
+          "type": "string",
+          "enum": ["COMPANY_ADMIN", "FINANCE_CONTROLLER", "PROJECT_MANAGER", "SITE_ENGINEER", "AUDITOR"]
+        },
+        "action": { "type": "string" },
+        "entityType": {
+          "type": "string",
+          "enum": ["AUTH", "PROJECT", "EMPLOYEE", "VENDOR", "PAYMENT_REQUEST", "BUDGET_REVISION", "SITE_DPR"]
+        },
+        "entityId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAtIso": { "type": "string", "format": "date-time" },
+        "dataOrigin": { "type": "string", "enum": ["DEMO", "LIVE"] }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "actorUserId",
+        "actorName",
+        "actorRole",
+        "action",
+        "entityType",
+        "entityId",
+        "summary",
+        "createdAtIso",
+        "dataOrigin"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "PII-isolated authenticated user profile mapping UID to active tenant company."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Tenant developer/contractor company record."
+    },
+    "/companies/{companyId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/CompanyMember" },
+      "description": "Company employee roster and RBAC authorization master gate."
+    },
+    "/companies/{companyId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "RERA-registered construction projects scoped by tenant."
+    },
+    "/companies/{companyId}/costHeads/{costHeadId}": {
+      "schema": { "$ref": "#/entities/BoqCostHead" },
+      "description": "BOQ cost heads associated with each construction project."
+    },
+    "/companies/{companyId}/vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/Vendor" },
+      "description": "Empaneled suppliers, contractors, and consultants with GSTIN records."
+    },
+    "/companies/{companyId}/vendorEvaluations/{evaluationId}": {
+      "schema": { "$ref": "#/entities/VendorEvaluation" },
+      "description": "Immutable vendor performance evaluations."
+    },
+    "/companies/{companyId}/vendorComplianceItems/{itemId}": {
+      "schema": { "$ref": "#/entities/VendorComplianceItem" },
+      "description": "Statutory and contractual compliance due-date trackers per vendor."
+    },
+    "/companies/{companyId}/paymentRequests/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRequest" },
+      "description": "RA bills and vendor payment requests with maker-checker approval and UTR disbursement."
+    },
+    "/companies/{companyId}/budgetRevisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/BudgetRevision" },
+      "description": "BOQ budget amendment requests subject to maker-checker review."
+    },
+    "/companies/{companyId}/dprs/{dprId}": {
+      "schema": { "$ref": "#/entities/SiteDpr" },
+      "description": "Immutable daily progress reports logged at construction sites."
+    },
+    "/companies/{companyId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only governance and financial audit trail."
+    }
+  }
+}

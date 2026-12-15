@@ -1,0 +1,910 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // GLOBAL DEFAULT DENY
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // CORE AUTHENTICATION & UTILITY HELPERS
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null &&
+        request.auth.uid != null &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email == 'officialraj0080@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 3 &&
+        id.size() <= 128 &&
+        id.matches('^[A-Za-z0-9_-]+$');
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidDataOrigin(val) {
+      return val in ['DEMO', 'LIVE'];
+    }
+
+    function isValidRole(val) {
+      return val in [
+        'COMPANY_ADMIN',
+        'FINANCE_CONTROLLER',
+        'PROJECT_MANAGER',
+        'SITE_ENGINEER',
+        'AUDITOR'
+      ];
+    }
+
+    function isValidIsoDateStr(val) {
+      return val is string &&
+        val.size() == 10 &&
+        val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidIsoTimestampStr(val) {
+      return val is string && val.size() >= 19 && val.size() <= 40;
+    }
+
+    function isValidGstin(val) {
+      return val is string &&
+        val.size() == 15 &&
+        val.matches('^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$');
+    }
+
+    function isValidPan(val) {
+      return val is string &&
+        val.size() == 10 &&
+        val.matches('^[A-Z]{5}[0-9]{4}[A-Z]{1}$');
+    }
+
+    function isValidStateCode(val) {
+      return val is string && val.size() == 2 && val.matches('^[0-9]{2}$');
+    }
+
+    function isValidTdsSection(val) {
+      return val in ['NONE', '194C_INDIVIDUAL', '194C_COMPANY', '194J_PROFESSIONAL'];
+    }
+
+    function isValidAssignedProjectList(val) {
+      return val is list && val.size() <= 50;
+    }
+
+    // =========================================================================
+    // TENANT MEMBERSHIP & RBAC HELPERS (MASTER GATE)
+    // =========================================================================
+    function memberPath(companyId, uid) {
+      return /databases/$(database)/documents/companies/$(companyId)/members/$(uid);
+    }
+
+    function companyPath(companyId) {
+      return /databases/$(database)/documents/companies/$(companyId);
+    }
+
+    function hasMemberDoc(companyId) {
+      return isSignedIn() && exists(memberPath(companyId, request.auth.uid));
+    }
+
+    function getMember(companyId) {
+      return get(memberPath(companyId, request.auth.uid)).data;
+    }
+
+    function isCompanyMember(companyId) {
+      return hasMemberDoc(companyId) &&
+        getMember(companyId).active == true &&
+        getMember(companyId).companyId == companyId;
+    }
+
+    function isCompanyAdmin(companyId) {
+      return isCompanyMember(companyId) &&
+        getMember(companyId).role == 'COMPANY_ADMIN';
+    }
+
+    function isFinanceOrAdmin(companyId) {
+      return isCompanyMember(companyId) &&
+        getMember(companyId).role in ['COMPANY_ADMIN', 'FINANCE_CONTROLLER'];
+    }
+
+    function hasCompanyWideScope(companyId) {
+      return isCompanyMember(companyId) &&
+        getMember(companyId).role in ['COMPANY_ADMIN', 'FINANCE_CONTROLLER', 'AUDITOR'];
+    }
+
+    function isAssignedToProject(companyId, projectId) {
+      return isCompanyMember(companyId) &&
+        projectId is string &&
+        projectId in getMember(companyId).assignedProjectIds;
+    }
+
+    function canReadProject(companyId, projectId) {
+      return hasCompanyWideScope(companyId) || isAssignedToProject(companyId, projectId);
+    }
+
+    function canManageVendors(companyId) {
+      return isCompanyMember(companyId) &&
+        getMember(companyId).role in ['COMPANY_ADMIN', 'FINANCE_CONTROLLER', 'PROJECT_MANAGER'];
+    }
+
+    function canRateVendors(companyId) {
+      return isCompanyMember(companyId) &&
+        getMember(companyId).role in [
+          'COMPANY_ADMIN',
+          'FINANCE_CONTROLLER',
+          'PROJECT_MANAGER',
+          'SITE_ENGINEER'
+        ];
+    }
+
+    function canSubmitPayment(companyId, projectId) {
+      return isCompanyMember(companyId) &&
+        getMember(companyId).role in ['COMPANY_ADMIN', 'FINANCE_CONTROLLER', 'PROJECT_MANAGER'] &&
+        canReadProject(companyId, projectId);
+    }
+
+    function canProposeBudget(companyId, projectId) {
+      return isCompanyMember(companyId) &&
+        getMember(companyId).role in ['COMPANY_ADMIN', 'FINANCE_CONTROLLER', 'PROJECT_MANAGER'] &&
+        canReadProject(companyId, projectId);
+    }
+
+    function canLogDpr(companyId, projectId) {
+      return isCompanyMember(companyId) &&
+        getMember(companyId).role in ['COMPANY_ADMIN', 'PROJECT_MANAGER', 'SITE_ENGINEER'] &&
+        canReadProject(companyId, projectId);
+    }
+
+    function canReadAuditLogs(companyId) {
+      return isCompanyMember(companyId) &&
+        getMember(companyId).role in [
+          'COMPANY_ADMIN',
+          'FINANCE_CONTROLLER',
+          'AUDITOR',
+          'PROJECT_MANAGER'
+        ];
+    }
+
+    // =========================================================================
+    // ENTITY SCHEMA VALIDATORS
+    // =========================================================================
+    function isValidUserProfile(uid) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'uid', 'companyId', 'fullName', 'email', 'designation',
+          'role', 'assignedProjectIds', 'active', 'dataOrigin',
+          'createdAtIso', 'updatedAtIso'
+        ]) &&
+        d.keys().hasOnly([
+          'uid', 'companyId', 'fullName', 'email', 'designation',
+          'role', 'assignedProjectIds', 'active', 'dataOrigin',
+          'createdAtIso', 'updatedAtIso'
+        ]) &&
+        d.uid == uid &&
+        isValidId(d.companyId) &&
+        isNonEmptyString(d.fullName, 2, 120) &&
+        isNonEmptyString(d.email, 5, 160) &&
+        isNonEmptyString(d.designation, 2, 120) &&
+        isValidRole(d.role) &&
+        isValidAssignedProjectList(d.assignedProjectIds) &&
+        d.active is bool &&
+        isValidDataOrigin(d.dataOrigin) &&
+        isValidIsoTimestampStr(d.createdAtIso) &&
+        isValidIsoTimestampStr(d.updatedAtIso);
+    }
+
+    function isValidCompany(companyId) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'id', 'name', 'legalName', 'gstin', 'pan', 'stateCode',
+          'stateName', 'city', 'ownerUid', 'dataOrigin', 'createdAtIso'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'name', 'legalName', 'gstin', 'pan', 'stateCode',
+          'stateName', 'city', 'ownerUid', 'dataOrigin', 'createdAtIso'
+        ]) &&
+        d.id == companyId &&
+        isNonEmptyString(d.name, 2, 120) &&
+        isNonEmptyString(d.legalName, 2, 180) &&
+        isValidGstin(d.gstin) &&
+        isValidPan(d.pan) &&
+        isValidStateCode(d.stateCode) &&
+        isNonEmptyString(d.stateName, 2, 60) &&
+        isNonEmptyString(d.city, 2, 80) &&
+        isNonEmptyString(d.ownerUid, 3, 128) &&
+        isValidDataOrigin(d.dataOrigin) &&
+        isValidIsoTimestampStr(d.createdAtIso);
+    }
+
+    function isValidCompanyMember(companyId, memberId) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'id', 'companyId', 'fullName', 'email', 'designation',
+          'role', 'assignedProjectIds', 'active', 'dataOrigin', 'createdAtIso'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'companyId', 'fullName', 'email', 'designation',
+          'role', 'assignedProjectIds', 'active', 'dataOrigin', 'createdAtIso'
+        ]) &&
+        d.id == memberId &&
+        d.companyId == companyId &&
+        isNonEmptyString(d.fullName, 2, 120) &&
+        isNonEmptyString(d.email, 5, 160) &&
+        isNonEmptyString(d.designation, 2, 120) &&
+        isValidRole(d.role) &&
+        isValidAssignedProjectList(d.assignedProjectIds) &&
+        d.active is bool &&
+        isValidDataOrigin(d.dataOrigin) &&
+        isValidIsoTimestampStr(d.createdAtIso);
+    }
+
+    function isValidProject(companyId, projectId) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'id', 'companyId', 'code', 'name', 'reraNumber', 'city',
+          'stateCode', 'stateName', 'projectType', 'status',
+          'originalBudgetPaise', 'revisedBudgetPaise', 'startDate',
+          'targetCompletionDate', 'physicalProgressPercent', 'dataOrigin'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'companyId', 'code', 'name', 'reraNumber', 'city',
+          'stateCode', 'stateName', 'projectType', 'status',
+          'originalBudgetPaise', 'revisedBudgetPaise', 'startDate',
+          'targetCompletionDate', 'physicalProgressPercent', 'dataOrigin'
+        ]) &&
+        d.id == projectId &&
+        d.companyId == companyId &&
+        isNonEmptyString(d.code, 3, 32) &&
+        isNonEmptyString(d.name, 3, 160) &&
+        isNonEmptyString(d.reraNumber, 5, 80) &&
+        isNonEmptyString(d.city, 2, 100) &&
+        isValidStateCode(d.stateCode) &&
+        isNonEmptyString(d.stateName, 2, 60) &&
+        d.projectType in [
+          'RESIDENTIAL_HIGHRISE',
+          'COMMERCIAL_PARK',
+          'INDUSTRIAL_LOGISTICS',
+          'VILLA_TOWNSHIP'
+        ] &&
+        d.status in ['PLANNING', 'ACTIVE', 'HANDOVER', 'COMPLETED'] &&
+        d.originalBudgetPaise is int &&
+        d.originalBudgetPaise >= 10000000 &&
+        d.originalBudgetPaise <= 100000000000000 &&
+        d.revisedBudgetPaise is int &&
+        d.revisedBudgetPaise > 0 &&
+        d.revisedBudgetPaise <= 100000000000000 &&
+        isValidIsoDateStr(d.startDate) &&
+        isValidIsoDateStr(d.targetCompletionDate) &&
+        d.startDate <= d.targetCompletionDate &&
+        d.physicalProgressPercent is number &&
+        d.physicalProgressPercent >= 0 &&
+        d.physicalProgressPercent <= 100 &&
+        isValidDataOrigin(d.dataOrigin);
+    }
+
+    function isValidCostHead(companyId, costHeadId) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'id', 'companyId', 'projectId', 'costCode', 'title',
+          'originalBudgetPaise', 'approvedAmendmentsPaise',
+          'revisedBudgetPaise', 'dataOrigin'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'companyId', 'projectId', 'costCode', 'title',
+          'originalBudgetPaise', 'approvedAmendmentsPaise',
+          'revisedBudgetPaise', 'dataOrigin'
+        ]) &&
+        d.id == costHeadId &&
+        d.companyId == companyId &&
+        isValidId(d.projectId) &&
+        isNonEmptyString(d.costCode, 2, 32) &&
+        isNonEmptyString(d.title, 3, 160) &&
+        d.originalBudgetPaise is int &&
+        d.originalBudgetPaise > 0 &&
+        d.originalBudgetPaise <= 100000000000000 &&
+        d.approvedAmendmentsPaise is int &&
+        d.approvedAmendmentsPaise >= -100000000000000 &&
+        d.approvedAmendmentsPaise <= 100000000000000 &&
+        d.revisedBudgetPaise is int &&
+        d.revisedBudgetPaise > 0 &&
+        d.revisedBudgetPaise <= 100000000000000 &&
+        d.revisedBudgetPaise == d.originalBudgetPaise + d.approvedAmendmentsPaise &&
+        isValidDataOrigin(d.dataOrigin);
+    }
+
+    function isValidVendor(companyId, vendorId) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'id', 'companyId', 'name', 'vendorRole', 'tradeCategory',
+          'gstin', 'pan', 'stateCode', 'stateName', 'contractorType',
+          'defaultTdsSection', 'contactPerson', 'contactPhone',
+          'contactEmail', 'msmeRegistered', 'empanelmentStatus',
+          'gstinVerificationStatus', 'dataOrigin'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'companyId', 'name', 'vendorRole', 'tradeCategory',
+          'gstin', 'pan', 'stateCode', 'stateName', 'contractorType',
+          'defaultTdsSection', 'contactPerson', 'contactPhone',
+          'contactEmail', 'msmeRegistered', 'empanelmentStatus',
+          'gstinVerificationStatus', 'gstinEntityType', 'gstinVerifiedAtIso',
+          'gstinVerifiedByName', 'gstinLiveStatus', 'gstinLegalName',
+          'dataOrigin'
+        ]) &&
+        d.id == vendorId &&
+        d.companyId == companyId &&
+        isNonEmptyString(d.name, 3, 180) &&
+        d.vendorRole in ['CONTRACTOR', 'MATERIAL_SUPPLIER', 'CONSULTANT'] &&
+        isNonEmptyString(d.tradeCategory, 3, 140) &&
+        isValidGstin(d.gstin) &&
+        isValidPan(d.pan) &&
+        isValidStateCode(d.stateCode) &&
+        isNonEmptyString(d.stateName, 2, 60) &&
+        d.contractorType in ['INDIVIDUAL_HUF', 'COMPANY_FIRM', 'PROFESSIONAL'] &&
+        isValidTdsSection(d.defaultTdsSection) &&
+        isNonEmptyString(d.contactPerson, 2, 120) &&
+        isNonEmptyString(d.contactPhone, 7, 30) &&
+        isNonEmptyString(d.contactEmail, 5, 160) &&
+        d.msmeRegistered is bool &&
+        d.empanelmentStatus in ['ACTIVE', 'ON_HOLD'] &&
+        d.gstinVerificationStatus in ['VERIFIED_CHECKSUM', 'PENDING_CHECK', 'MISMATCH'] &&
+        isOptionalString(d, 'gstinEntityType', 120) &&
+        isOptionalString(d, 'gstinVerifiedAtIso', 40) &&
+        isOptionalString(d, 'gstinVerifiedByName', 120) &&
+        (!('gstinLiveStatus' in d) || d.gstinLiveStatus in ['ACTIVE', 'CANCELLED', 'SUSPENDED', 'UNKNOWN']) &&
+        isOptionalString(d, 'gstinLegalName', 200) &&
+        isValidDataOrigin(d.dataOrigin);
+    }
+
+    function isValidVendorEvaluation(companyId, evaluationId) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'id', 'companyId', 'vendorId', 'qualityScore', 'timelinessScore',
+          'safetyScore', 'documentationScore', 'compositeScore', 'remarks',
+          'evaluatedByUserId', 'evaluatedByName', 'evaluatedAtIso', 'dataOrigin'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'companyId', 'vendorId', 'projectId', 'qualityScore',
+          'timelinessScore', 'safetyScore', 'documentationScore',
+          'compositeScore', 'remarks', 'evaluatedByUserId',
+          'evaluatedByName', 'evaluatedAtIso', 'dataOrigin'
+        ]) &&
+        d.id == evaluationId &&
+        d.companyId == companyId &&
+        isValidId(d.vendorId) &&
+        (!('projectId' in d) || isValidId(d.projectId)) &&
+        d.qualityScore is int && d.qualityScore >= 1 && d.qualityScore <= 5 &&
+        d.timelinessScore is int && d.timelinessScore >= 1 && d.timelinessScore <= 5 &&
+        d.safetyScore is int && d.safetyScore >= 1 && d.safetyScore <= 5 &&
+        d.documentationScore is int && d.documentationScore >= 1 && d.documentationScore <= 5 &&
+        d.compositeScore is number && d.compositeScore >= 1 && d.compositeScore <= 5 &&
+        isNonEmptyString(d.remarks, 6, 600) &&
+        isNonEmptyString(d.evaluatedByUserId, 3, 128) &&
+        isNonEmptyString(d.evaluatedByName, 2, 120) &&
+        isValidIsoTimestampStr(d.evaluatedAtIso) &&
+        isValidDataOrigin(d.dataOrigin);
+    }
+
+    function isValidComplianceItem(companyId, itemId) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'id', 'companyId', 'vendorId', 'category', 'title',
+          'dueDate', 'status', 'updatedAtIso', 'dataOrigin'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'companyId', 'vendorId', 'category', 'title',
+          'dueDate', 'status', 'referenceNumber', 'notes',
+          'verifiedByName', 'verifiedAtIso', 'updatedAtIso', 'dataOrigin'
+        ]) &&
+        d.id == itemId &&
+        d.companyId == companyId &&
+        isValidId(d.vendorId) &&
+        d.category in [
+          'GSTR_1_FILING',
+          'EPF_ESIC_CHALLAN',
+          'BOCW_LABOUR_LICENSE',
+          'CAR_WC_INSURANCE',
+          'MSME_UDYAM',
+          'SAFETY_TEST_CERT'
+        ] &&
+        isNonEmptyString(d.title, 4, 200) &&
+        isValidIsoDateStr(d.dueDate) &&
+        d.status in ['PENDING', 'COMPLIANT'] &&
+        (d.status != 'COMPLIANT' || ('referenceNumber' in d && isNonEmptyString(d.referenceNumber, 4, 100))) &&
+        isOptionalString(d, 'referenceNumber', 100) &&
+        isOptionalString(d, 'notes', 600) &&
+        isOptionalString(d, 'verifiedByName', 120) &&
+        isOptionalString(d, 'verifiedAtIso', 40) &&
+        isValidIsoTimestampStr(d.updatedAtIso) &&
+        isValidDataOrigin(d.dataOrigin);
+    }
+
+    function isValidPaymentRequest(companyId, paymentId) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'id', 'companyId', 'projectId', 'costHeadId', 'vendorId',
+          'billNumber', 'workDescription', 'taxablePaise', 'gstRatePercent',
+          'supplyType', 'cgstPaise', 'sgstPaise', 'igstPaise', 'totalGstPaise',
+          'grossInvoicePaise', 'tdsSection', 'tdsRatePercent', 'tdsPaise',
+          'retentionPercent', 'retentionPaise', 'netPayablePaise', 'status',
+          'submittedByUserId', 'submittedByName', 'submittedAtIso', 'dataOrigin'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'companyId', 'projectId', 'costHeadId', 'vendorId',
+          'billNumber', 'workDescription', 'taxablePaise', 'gstRatePercent',
+          'supplyType', 'cgstPaise', 'sgstPaise', 'igstPaise', 'totalGstPaise',
+          'grossInvoicePaise', 'tdsSection', 'tdsRatePercent', 'tdsPaise',
+          'retentionPercent', 'retentionPaise', 'netPayablePaise', 'status',
+          'submittedByUserId', 'submittedByName', 'submittedAtIso',
+          'reviewedByUserId', 'reviewedByName', 'reviewedAtIso', 'reviewNotes',
+          'paidByUserId', 'paidByName', 'paidAtIso', 'utrReference', 'dataOrigin'
+        ]) &&
+        d.id == paymentId &&
+        d.companyId == companyId &&
+        isValidId(d.projectId) &&
+        isValidId(d.costHeadId) &&
+        isValidId(d.vendorId) &&
+        isNonEmptyString(d.billNumber, 3, 80) &&
+        isNonEmptyString(d.workDescription, 5, 500) &&
+        d.taxablePaise is int &&
+        d.taxablePaise > 0 &&
+        d.taxablePaise <= 10000000000000 &&
+        d.gstRatePercent in [0, 5, 12, 18, 28] &&
+        d.supplyType in ['INTRA_STATE', 'INTER_STATE'] &&
+        d.cgstPaise is int && d.cgstPaise >= 0 &&
+        d.sgstPaise is int && d.sgstPaise >= 0 &&
+        d.igstPaise is int && d.igstPaise >= 0 &&
+        d.totalGstPaise is int &&
+        d.totalGstPaise == d.cgstPaise + d.sgstPaise + d.igstPaise &&
+        d.grossInvoicePaise is int &&
+        d.grossInvoicePaise == d.taxablePaise + d.totalGstPaise &&
+        isValidTdsSection(d.tdsSection) &&
+        d.tdsRatePercent is number && d.tdsRatePercent >= 0 && d.tdsRatePercent <= 20 &&
+        d.tdsPaise is int && d.tdsPaise >= 0 &&
+        d.retentionPercent is number && d.retentionPercent >= 0 && d.retentionPercent <= 25 &&
+        d.retentionPaise is int && d.retentionPaise >= 0 &&
+        d.netPayablePaise is int &&
+        d.netPayablePaise == d.grossInvoicePaise - d.tdsPaise - d.retentionPaise &&
+        d.netPayablePaise >= 0 &&
+        d.status in ['PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'PAID'] &&
+        isNonEmptyString(d.submittedByUserId, 3, 128) &&
+        isNonEmptyString(d.submittedByName, 2, 120) &&
+        isValidIsoTimestampStr(d.submittedAtIso) &&
+        isOptionalString(d, 'reviewedByUserId', 128) &&
+        isOptionalString(d, 'reviewedByName', 120) &&
+        isOptionalString(d, 'reviewedAtIso', 40) &&
+        isOptionalString(d, 'reviewNotes', 500) &&
+        isOptionalString(d, 'paidByUserId', 128) &&
+        isOptionalString(d, 'paidByName', 120) &&
+        isOptionalString(d, 'paidAtIso', 40) &&
+        isOptionalString(d, 'utrReference', 64) &&
+        isValidDataOrigin(d.dataOrigin);
+    }
+
+    function isValidBudgetRevision(companyId, revisionId) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'id', 'companyId', 'projectId', 'costHeadId', 'revisionNumber',
+          'deltaPaise', 'justification', 'status', 'submittedByUserId',
+          'submittedByName', 'submittedAtIso', 'dataOrigin'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'companyId', 'projectId', 'costHeadId', 'revisionNumber',
+          'deltaPaise', 'justification', 'status', 'submittedByUserId',
+          'submittedByName', 'submittedAtIso', 'reviewedByUserId',
+          'reviewedByName', 'reviewedAtIso', 'reviewNotes', 'dataOrigin'
+        ]) &&
+        d.id == revisionId &&
+        d.companyId == companyId &&
+        isValidId(d.projectId) &&
+        isValidId(d.costHeadId) &&
+        isNonEmptyString(d.revisionNumber, 3, 40) &&
+        d.deltaPaise is int &&
+        d.deltaPaise != 0 &&
+        d.deltaPaise >= -100000000000000 &&
+        d.deltaPaise <= 100000000000000 &&
+        isNonEmptyString(d.justification, 10, 600) &&
+        d.status in ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'] &&
+        isNonEmptyString(d.submittedByUserId, 3, 128) &&
+        isNonEmptyString(d.submittedByName, 2, 120) &&
+        isValidIsoTimestampStr(d.submittedAtIso) &&
+        isOptionalString(d, 'reviewedByUserId', 128) &&
+        isOptionalString(d, 'reviewedByName', 120) &&
+        isOptionalString(d, 'reviewedAtIso', 40) &&
+        isOptionalString(d, 'reviewNotes', 500) &&
+        isValidDataOrigin(d.dataOrigin);
+    }
+
+    function isValidDpr(companyId, dprId) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'id', 'companyId', 'projectId', 'reportDate', 'weather',
+          'skilledLabourCount', 'unskilledLabourCount', 'concretePouredCum',
+          'steelConsumedMt', 'milestoneSummary', 'safetyIncidentCount',
+          'loggedByUserId', 'loggedByName', 'loggedAtIso', 'dataOrigin'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'companyId', 'projectId', 'reportDate', 'weather',
+          'skilledLabourCount', 'unskilledLabourCount', 'concretePouredCum',
+          'steelConsumedMt', 'milestoneSummary', 'safetyIncidentCount',
+          'loggedByUserId', 'loggedByName', 'loggedAtIso', 'dataOrigin'
+        ]) &&
+        d.id == dprId &&
+        d.companyId == companyId &&
+        isValidId(d.projectId) &&
+        isValidIsoDateStr(d.reportDate) &&
+        d.weather in ['CLEAR', 'HUMID', 'LIGHT_RAIN', 'HEAVY_RAIN'] &&
+        d.skilledLabourCount is int && d.skilledLabourCount >= 0 && d.skilledLabourCount <= 50000 &&
+        d.unskilledLabourCount is int && d.unskilledLabourCount >= 0 && d.unskilledLabourCount <= 50000 &&
+        d.concretePouredCum is number && d.concretePouredCum >= 0 && d.concretePouredCum <= 100000 &&
+        d.steelConsumedMt is number && d.steelConsumedMt >= 0 && d.steelConsumedMt <= 100000 &&
+        isNonEmptyString(d.milestoneSummary, 8, 1000) &&
+        d.safetyIncidentCount is int && d.safetyIncidentCount >= 0 && d.safetyIncidentCount <= 1000 &&
+        isNonEmptyString(d.loggedByUserId, 3, 128) &&
+        isNonEmptyString(d.loggedByName, 2, 120) &&
+        isValidIsoTimestampStr(d.loggedAtIso) &&
+        isValidDataOrigin(d.dataOrigin);
+    }
+
+    function isValidAuditLog(companyId, logId) {
+      let d = request.resource.data;
+      return d.keys().hasAll([
+          'id', 'companyId', 'actorUserId', 'actorName', 'actorRole',
+          'action', 'entityType', 'entityId', 'summary', 'createdAtIso', 'dataOrigin'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'companyId', 'projectId', 'actorUserId', 'actorName', 'actorRole',
+          'action', 'entityType', 'entityId', 'summary', 'metadata', 'createdAtIso', 'dataOrigin'
+        ]) &&
+        d.id == logId &&
+        d.companyId == companyId &&
+        (!('projectId' in d) || isValidId(d.projectId)) &&
+        isNonEmptyString(d.actorUserId, 3, 128) &&
+        isNonEmptyString(d.actorName, 2, 120) &&
+        isValidRole(d.actorRole) &&
+        isNonEmptyString(d.action, 3, 60) &&
+        d.entityType in [
+          'AUTH',
+          'PROJECT',
+          'EMPLOYEE',
+          'VENDOR',
+          'PAYMENT_REQUEST',
+          'BUDGET_REVISION',
+          'SITE_DPR'
+        ] &&
+        isNonEmptyString(d.entityId, 2, 128) &&
+        isNonEmptyString(d.summary, 4, 600) &&
+        (!('metadata' in d) || (d.metadata is map && d.metadata.size() <= 20)) &&
+        isValidIsoTimestampStr(d.createdAtIso) &&
+        isValidDataOrigin(d.dataOrigin);
+    }
+
+    // =========================================================================
+    // 1. PRIVATE USER PROFILES (PII-ISOLATED)
+    // =========================================================================
+    match /users/{uid} {
+      allow get: if isOwner(uid) || isBootstrappedAdmin();
+      allow list: if false;
+
+      allow create: if isOwner(uid) &&
+        isValidId(uid) &&
+        isValidUserProfile(uid) &&
+        request.resource.data.email == request.auth.token.email &&
+        (
+          request.resource.data.companyId == ('comp-' + uid) ||
+          (isBootstrappedAdmin() && request.resource.data.companyId == 'comp-raj')
+        ) &&
+        request.resource.data.role == 'COMPANY_ADMIN' &&
+        request.resource.data.active == true;
+
+      allow update: if isOwner(uid) &&
+        isValidUserProfile(uid) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'fullName', 'designation', 'updatedAtIso'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 2. TENANT COMPANIES & SUBCOLLECTIONS
+    // =========================================================================
+    match /companies/{companyId} {
+      allow get: if isCompanyMember(companyId) ||
+        (isSignedIn() && resource.data.ownerUid == request.auth.uid) ||
+        isBootstrappedAdmin();
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        isValidId(companyId) &&
+        isValidCompany(companyId) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        (
+          companyId == ('comp-' + request.auth.uid) ||
+          (isBootstrappedAdmin() && companyId == 'comp-raj')
+        );
+
+      allow update: if isCompanyAdmin(companyId) &&
+        isValidCompany(companyId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'legalName', 'city'
+        ]);
+
+      allow delete: if false;
+
+      // -----------------------------------------------------------------------
+      // 2a. COMPANY MEMBERS (RBAC MASTER GATE)
+      // -----------------------------------------------------------------------
+      match /members/{memberId} {
+        allow get: if isCompanyMember(companyId) ||
+          (isSignedIn() && memberId == request.auth.uid);
+        allow list: if isCompanyMember(companyId);
+
+        allow create: if isValidId(memberId) &&
+          isValidCompanyMember(companyId, memberId) &&
+          (
+            isCompanyAdmin(companyId) ||
+            (
+              isSignedIn() &&
+              memberId == request.auth.uid &&
+              request.resource.data.email == request.auth.token.email &&
+              request.resource.data.role == 'COMPANY_ADMIN' &&
+              request.resource.data.active == true &&
+              exists(companyPath(companyId)) &&
+              get(companyPath(companyId)).data.ownerUid == request.auth.uid
+            )
+          );
+
+        allow update: if isCompanyAdmin(companyId) &&
+          isValidCompanyMember(companyId, memberId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'fullName', 'designation', 'role', 'assignedProjectIds', 'active'
+          ]);
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // 2b. PROJECTS
+      // -----------------------------------------------------------------------
+      match /projects/{projectId} {
+        allow get: if canReadProject(companyId, projectId);
+        allow list: if hasCompanyWideScope(companyId) ||
+          isAssignedToProject(companyId, resource.data.id);
+
+        allow create: if isCompanyAdmin(companyId) &&
+          isValidId(projectId) &&
+          isValidProject(companyId, projectId);
+
+        allow update: if isValidProject(companyId, projectId) && (
+          (
+            isCompanyAdmin(companyId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name', 'status', 'revisedBudgetPaise', 'targetCompletionDate', 'physicalProgressPercent'
+            ])
+          ) ||
+          (
+            isFinanceOrAdmin(companyId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'revisedBudgetPaise'
+            ])
+          )
+        );
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // 2c. BOQ COST HEADS
+      // -----------------------------------------------------------------------
+      match /costHeads/{costHeadId} {
+        allow get, list: if canReadProject(companyId, resource.data.projectId);
+
+        allow create: if isCompanyAdmin(companyId) &&
+          isValidId(costHeadId) &&
+          isValidCostHead(companyId, costHeadId);
+
+        allow update: if isFinanceOrAdmin(companyId) &&
+          isValidCostHead(companyId, costHeadId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'approvedAmendmentsPaise', 'revisedBudgetPaise'
+          ]);
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // 2d. VENDORS (SUPPLIERS & CONTRACTORS)
+      // -----------------------------------------------------------------------
+      match /vendors/{vendorId} {
+        allow get, list: if isCompanyMember(companyId);
+
+        allow create: if canManageVendors(companyId) &&
+          isValidId(vendorId) &&
+          isValidVendor(companyId, vendorId);
+
+        allow update: if canManageVendors(companyId) &&
+          isValidVendor(companyId, vendorId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'empanelmentStatus',
+            'gstinVerificationStatus',
+            'gstinEntityType',
+            'gstinVerifiedAtIso',
+            'gstinVerifiedByName',
+            'gstinLiveStatus',
+            'gstinLegalName'
+          ]);
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // 2e. VENDOR EVALUATIONS (IMMUTABLE)
+      // -----------------------------------------------------------------------
+      match /vendorEvaluations/{evaluationId} {
+        allow get, list: if hasCompanyWideScope(companyId) ||
+          ('projectId' in resource.data && isAssignedToProject(companyId, resource.data.projectId));
+
+        allow create: if canRateVendors(companyId) &&
+          isValidId(evaluationId) &&
+          isValidVendorEvaluation(companyId, evaluationId) &&
+          request.resource.data.evaluatedByUserId == request.auth.uid &&
+          (
+            hasCompanyWideScope(companyId) ||
+            ('projectId' in request.resource.data &&
+              isAssignedToProject(companyId, request.resource.data.projectId))
+          );
+
+        allow update, delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // 2f. VENDOR COMPLIANCE DUE-DATE TRACKERS
+      // -----------------------------------------------------------------------
+      match /vendorComplianceItems/{itemId} {
+        allow get, list: if isCompanyMember(companyId);
+
+        allow create: if canManageVendors(companyId) &&
+          isValidId(itemId) &&
+          isValidComplianceItem(companyId, itemId);
+
+        allow update: if canManageVendors(companyId) &&
+          isValidComplianceItem(companyId, itemId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'referenceNumber', 'dueDate', 'notes',
+            'verifiedByName', 'verifiedAtIso', 'updatedAtIso'
+          ]);
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // 2g. PAYMENT REQUESTS / RA BILLS (MAKER-CHECKER + TERMINAL LOCK)
+      // -----------------------------------------------------------------------
+      match /paymentRequests/{paymentId} {
+        allow get, list: if canReadProject(companyId, resource.data.projectId);
+
+        allow create: if isValidId(paymentId) &&
+          isValidPaymentRequest(companyId, paymentId) &&
+          canSubmitPayment(companyId, request.resource.data.projectId) &&
+          request.resource.data.status == 'PENDING_APPROVAL' &&
+          request.resource.data.submittedByUserId == request.auth.uid &&
+          !('reviewedByUserId' in request.resource.data) &&
+          !('paidByUserId' in request.resource.data) &&
+          !('utrReference' in request.resource.data);
+
+        allow update: if isValidPaymentRequest(companyId, paymentId) &&
+          isFinanceOrAdmin(companyId) &&
+          resource.data.submittedByUserId != request.auth.uid &&
+          (
+            // Action 1: Approve or Reject a Pending Payment Request
+            (
+              resource.data.status == 'PENDING_APPROVAL' &&
+              request.resource.data.status in ['APPROVED', 'REJECTED'] &&
+              request.resource.data.reviewedByUserId == request.auth.uid &&
+              isNonEmptyString(request.resource.data.reviewedByName, 2, 120) &&
+              isValidIsoTimestampStr(request.resource.data.reviewedAtIso) &&
+              isNonEmptyString(request.resource.data.reviewNotes, 4, 500) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'reviewedByUserId', 'reviewedByName', 'reviewedAtIso', 'reviewNotes'
+              ])
+            ) ||
+            // Action 2: Mark an Approved Payment Request as Paid with UTR Reference
+            (
+              resource.data.status == 'APPROVED' &&
+              request.resource.data.status == 'PAID' &&
+              request.resource.data.paidByUserId == request.auth.uid &&
+              isNonEmptyString(request.resource.data.paidByName, 2, 120) &&
+              isValidIsoTimestampStr(request.resource.data.paidAtIso) &&
+              isNonEmptyString(request.resource.data.utrReference, 6, 64) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'paidByUserId', 'paidByName', 'paidAtIso', 'utrReference'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // 2h. BUDGET REVISIONS (MAKER-CHECKER + TERMINAL LOCK)
+      // -----------------------------------------------------------------------
+      match /budgetRevisions/{revisionId} {
+        allow get, list: if canReadProject(companyId, resource.data.projectId);
+
+        allow create: if isValidId(revisionId) &&
+          isValidBudgetRevision(companyId, revisionId) &&
+          canProposeBudget(companyId, request.resource.data.projectId) &&
+          request.resource.data.status == 'PENDING_APPROVAL' &&
+          request.resource.data.submittedByUserId == request.auth.uid &&
+          !('reviewedByUserId' in request.resource.data);
+
+        allow update: if isValidBudgetRevision(companyId, revisionId) &&
+          isFinanceOrAdmin(companyId) &&
+          resource.data.status == 'PENDING_APPROVAL' &&
+          resource.data.submittedByUserId != request.auth.uid &&
+          request.resource.data.status in ['APPROVED', 'REJECTED'] &&
+          request.resource.data.reviewedByUserId == request.auth.uid &&
+          isNonEmptyString(request.resource.data.reviewedByName, 2, 120) &&
+          isValidIsoTimestampStr(request.resource.data.reviewedAtIso) &&
+          isNonEmptyString(request.resource.data.reviewNotes, 4, 500) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'reviewedByUserId', 'reviewedByName', 'reviewedAtIso', 'reviewNotes'
+          ]);
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // 2i. SITE DAILY PROGRESS REPORTS (IMMUTABLE)
+      // -----------------------------------------------------------------------
+      match /dprs/{dprId} {
+        allow get, list: if canReadProject(companyId, resource.data.projectId);
+
+        allow create: if isValidId(dprId) &&
+          isValidDpr(companyId, dprId) &&
+          canLogDpr(companyId, request.resource.data.projectId) &&
+          request.resource.data.loggedByUserId == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // 2j. AUDIT LOGS (STRICTLY APPEND-ONLY)
+      // -----------------------------------------------------------------------
+      match /auditLogs/{logId} {
+        allow get, list: if canReadAuditLogs(companyId) &&
+          (
+            hasCompanyWideScope(companyId) ||
+            ('projectId' in resource.data && isAssignedToProject(companyId, resource.data.projectId))
+          );
+
+        allow create: if isCompanyMember(companyId) &&
+          isValidId(logId) &&
+          isValidAuditLog(companyId, logId) &&
+          request.resource.data.actorUserId == request.auth.uid &&
+          request.resource.data.actorRole == getMember(companyId).role;
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

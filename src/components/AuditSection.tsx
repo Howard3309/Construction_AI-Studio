@@ -12,6 +12,7 @@ const ENTITY_FILTERS: Array<{ value: 'ALL' | AuditLog['entityType']; label: stri
   { value: 'ALL', label: 'All Events' },
   { value: 'PAYMENT_REQUEST', label: 'Payments & GST' },
   { value: 'BUDGET_REVISION', label: 'Budget Revisions' },
+  { value: 'VENDOR', label: 'Suppliers & Vendors' },
   { value: 'SITE_DPR', label: 'Site DPRs' },
   { value: 'PROJECT', label: 'Projects' },
   { value: 'EMPLOYEE', label: 'Access & Team' },

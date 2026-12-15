@@ -16,15 +16,20 @@
 
 | Path | Responsibility |
 | --- | --- |
-| `db/schema.sql` | Production PostgreSQL 16 schema (`companies`, `users`, `projects`, `project_memberships`, `vendors`, `boq_cost_heads`, `payment_requests`, `budget_revisions`, `site_dprs`, append-only `audit_logs` trigger, and RLS policy template). |
+| `db/schema.sql` | Production PostgreSQL 16 schema (`companies`, `users`, `projects`, `project_memberships`, `vendors`, `vendor_evaluations`, `vendor_compliance_items`, `boq_cost_heads`, `payment_requests`, `budget_revisions`, `site_dprs`, append-only `audit_logs` trigger, and RLS policy template). |
 | `src/domain/types.ts` | Shared strict TypeScript domain contracts across server and client. |
 | `src/domain/finance.ts` | Pure integer-paise INR, GST, TDS, retention, portfolio variance, and `Asia/Kolkata` IST formatting functions. |
+| `src/domain/vendors.ts` | Pure Indian GSTIN structural + GSTN Mod-36 checksum verification, weighted vendor rating engine, and IST compliance due date tracker logic. |
+| `src/domain/gstnProtocol.ts` | Pure GSTN Public API protocol implementation: URI/version/host validation, mandatory header validation (`412`), `REQ2` AES-256-ECB + HMAC-SHA256 crypto, `REQ3` unencrypted Base64 + SHA-256 file payloads (`415`), `RES7`/`RES3` envelope decoding, and HTTP status mapping (`408` 15s timeout). |
+| `src/domain/appyflowProtocol.ts` | Pure Appyflow Technologies GST & HSN API validators and parsers (`/api/verifyGST`, `/api/GST/filing-details`, `/api/GST/filing-frequency`, `/api/hsn_code_details`). |
 | `src/domain/rbac.ts` | Pure tenant isolation, project-scoping, role permission matrix, and maker-checker rules. |
 | `src/server/auth.ts` | `crypto.scryptSync` password hashing with per-user random salt, `timingSafeEqual` verification, and HMAC-SHA256 Bearer session tokens with server-side logout revocation. |
+| `src/server/appyflowClient.ts` | Server-only Appyflow Technologies HTTPS POST client sending `APPYFLOW_KEY_SECRET` in JSON request body (never query strings) with 15-second timeout and honest `NOT_CONFIGURED` fallback. |
+| `src/server/gstnClient.ts` | Unified server-only GST verification gateway routing to Appyflow when `APPYFLOW_KEY_SECRET` is configured or direct GSTN Public API (`GET /{version}/search?action=TP&gstin=...`) when `GSTN_*` credentials are configured. |
 | `src/server/store.ts` | Multi-tenant repository layer implementing Local Sandbox Mode with two independent tenants (`RAJ ENTERPRISES` and `Deccan Infra Developers`). |
 | `server.ts` | Express HTTP API server + Vite dev middleware / production static serving on port `3000`. |
 | `src/lib/api.ts` | Typed browser API client holding Bearer tokens strictly in JS memory (never `localStorage` or `sessionStorage`). |
-| `src/components/*` | Modular React workspace views (`AuthScreen`, `OverviewSection`, `PaymentsSection`, `BudgetSection`, `SiteProgressSection`, `TeamSection`, `AuditSection`). |
+| `src/components/*` | Modular React workspace views (`AuthScreen`, `OverviewSection`, `PaymentsSection`, `BudgetSection`, `VendorsSection`, `VendorGstinVerifierPanel`, `SiteProgressSection`, `TeamSection`, `AuditSection`). |
 
 ## 3. Security Controls
 
