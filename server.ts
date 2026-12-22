@@ -41,7 +41,7 @@ import { FixedWindowRateLimiter } from './src/server/rateLimit.ts';
 import { store } from './src/server/store.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const MAX_SAFE_TAXABLE_RUPEES = MAX_SAFE_TAXABLE_PAISE / 100;
 const MAX_SAFE_BUDGET_RUPEES = MAX_SAFE_BUDGET_PAISE / 100;
 
